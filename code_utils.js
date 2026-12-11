@@ -103,12 +103,29 @@ export function hasBalancedBrackets(code) {
   return stack.length === 0;
 }
 
-export function looksTruncated(code) {
+export function looksTruncated(code, language = '') {
   const trimmed = (code || '').trim();
   if (!trimmed) return true;
 
   const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const lastLine = lines.length ? lines[lines.length - 1] : '';
+  const lang = (language || '').toLowerCase();
+
+  if (/\b(sql|mysql|postgres|sqlite)\b/.test(lang)) {
+    if (!/\b(select|with|insert|update|delete|create|alter|show)\b/i.test(trimmed)) return true;
+    if (/[,(+=*-]\s*$/.test(lastLine)) return true;
+    if (/\b(select|from|where|and|or|join|on|group|order|having|by|as|into|values|set)\s*$/i.test(lastLine)) return true;
+    return false;
+  }
+
+  if (/\bpython\b/.test(lang)) {
+    if (/[,([\\+\-*/=:]\s*$/.test(lastLine) && !/^def\b|^class\b|^if\b|^else\b|^elif\b|^for\b|^while\b/.test(lastLine)) {
+      return false;
+    }
+    if (/\b(return|def|class|if|for|while|import|from)\s*$/.test(lastLine)) return true;
+    if (/\.[A-Za-z_][A-Za-z0-9_]*$/.test(lastLine)) return true;
+    return false;
+  }
 
   if (!/[;})\]]$/.test(trimmed)) return true;
   if (/\.[A-Za-z_][A-Za-z0-9_]*$/.test(lastLine)) return true;
@@ -117,11 +134,19 @@ export function looksTruncated(code) {
   return false;
 }
 
-export function extractLikelyCode(rawText) {
+export function extractLikelyCode(rawText, language = '') {
   // Strip DeepSeek <think> blocks first
   const noThink = (rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '');
   const cleaned = stripMarkdownFences(noThink);
   if (!cleaned) return '';
+
+  if (/\b(sql|mysql|postgres|sqlite)\b/i.test(language || '')) {
+    const sqlStart = cleaned.search(/^\s*(?:with|select|insert|update|delete|create)\b/im);
+    if (sqlStart > 0) {
+      return cleaned.slice(sqlStart).trim();
+    }
+    return cleaned;
+  }
 
   // If model prepends explanations, trim from first code-looking token.
   const markers = [

@@ -8,7 +8,7 @@ const SNAPSHOT_DIR = dataPath('debug');
 const MAX_SNAPSHOTS_PER_RUN = Math.max(0, envNumber('MAX_SNAPSHOTS', 30));
 let snapshotCount = 0;
 
-/** Remove Scaler's floating SolveBot/companion widgets so they can't intercept clicks. */
+/** Remove Scaler's floating SolveBot/companion widgets and onboarding tour overlays so they can't intercept clicks. */
 export async function purgeBotWidgets(page) {
   await page.evaluate((selector) => {
     document.querySelectorAll(selector).forEach((el) => el.remove());

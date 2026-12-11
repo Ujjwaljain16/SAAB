@@ -15,7 +15,7 @@ import { snapshotPage } from './page_utils.js';
 import { dataPath } from './paths.js';
 import { makeRunState, markClassComplete, markProblemComplete } from './run_state.js';
 import {
-  previewCode, classifyFailureFeedback, resolveTargetLanguage, selectProblemLanguage,
+  previewCode, classifyFailureFeedback, resolveTargetLanguage, resolveActualProblemLanguage, selectProblemLanguage,
   getCurrentSelectedLanguageLabel, extractProblemContent, extractTestCases, extractEditorStarterCode,
   collectAssignmentProblems, collectQuestionTabs, mergeProblems, isSolvedNow, buildProblemsUrl, isLoginUrl, detectProblemType,
   isProblemLocked
@@ -49,7 +49,7 @@ const DELAY = (ms) => new Promise(r => setTimeout(r, ms));
 
 // Refuse unknown CLI arguments: a typo like `npm run start :mcq` used to be ignored and silently ran EVERYTHING in live-submit mode.
 const KNOWN_FLAGS = ['--log-time', '--dry-run', '--submit', '--skip-labs', '--only-mcq', '--only-labs', '--bits', '--recheck', '--force', '--refresh-curriculum', '--live', '--clear-cache'];
-const KNOWN_PREFIXES = ['--class=', '--subject=', '--max-submissions=', '--course=', '--assignment=', '--e2e-class=', '--e2e-submit-lab='];
+const KNOWN_PREFIXES = ['--class=', '--subject=', '--max-submissions=', '--course=', '--assignment=', '--e2e-class=', '--e2e-submit-lab=', '--lang=', '--language='];
 const unknownArgs = process.argv.slice(2).filter((a) => !KNOWN_FLAGS.includes(a) && !KNOWN_PREFIXES.some((p) => a.startsWith(p)));
 if (unknownArgs.length > 0) {
   console.error(`Unknown argument(s): ${unknownArgs.join(' ')}`);
@@ -61,6 +61,7 @@ if (unknownArgs.length > 0) {
 const DRY_RUN = !process.argv.includes('--submit') && !process.argv.includes('--live');
 const CLASS_FILTER = process.argv.find(a => a.startsWith('--class='))?.split('=')[1] || '';
 const SUBJECT_FILTER = process.argv.find(a => a.startsWith('--subject='))?.split('=')[1] || '';
+const USER_PREFERRED_LANGUAGE = (process.argv.find(a => a.startsWith('--lang=') || a.startsWith('--language='))?.split('=')[1] || process.env.PREFERRED_LANGUAGE || process.env.CODING_LANGUAGE || '').trim();
 const SKIP_LABS = process.argv.includes('--skip-labs') || process.env.SKIP_LABS === 'true';
 const ONLY_MCQ = process.argv.includes('--only-mcq') || process.env.ONLY_MCQ === 'true';
 const ONLY_LABS = process.argv.includes('--only-labs') || process.env.ONLY_LABS === 'true';
@@ -876,11 +877,26 @@ async function run() {
             continue;
           }
 
-          // Coding problem
+          // Coding problem — adapt dynamically to single-language domains (e.g. MySQL) OR switch to user's configured preference when multiple options exist
           const MAX_CODING_ATTEMPTS = 3;
-          await selectProblemLanguage(page, targetLanguage);
-          const selectedLanguageLabel = await getCurrentSelectedLanguageLabel(page);
+          const preferredCodingLanguage = USER_PREFERRED_LANGUAGE || targetLanguage;
+          await selectProblemLanguage(page, preferredCodingLanguage);
+          const actualLang = await resolveActualProblemLanguage(page, preferredCodingLanguage);
+          const codingLanguage = actualLang.language || targetLanguage;
+          const selectedLanguageLabel = actualLang.label || (await getCurrentSelectedLanguageLabel(page));
           const starterCode = await extractEditorStarterCode(page);
+
+          // Capture problem statement image if SQL/problem description embeds schema/sample screenshots
+          let statementScreenshotBase64 = null;
+          const statementImgCount = await page.locator('.cr-p-statement img').count().catch(() => 0);
+          if (statementImgCount > 0) {
+            statementScreenshotBase64 = await page
+              .locator('.cr-p-statement')
+              .first()
+              .screenshot({ timeout: 5000 })
+              .then((buf) => buf.toString('base64'))
+              .catch(() => null);
+          }
 
           let result = 'fail';
           let failureFeedback = '';
@@ -896,16 +912,19 @@ async function run() {
             }
 
             metrics.solveAttempts += 1;
-            console.log(`  [Worker ${workerId}] Solving coding (attempt ${attempt}): ${problem.title}`);
+            console.log(`  [Worker ${workerId}] Solving coding [${selectedLanguageLabel || codingLanguage}] (attempt ${attempt}): ${problem.title}`);
 
             const solveResult = await solve(
               `${problemContent.title}\n\n${problemContent.body}`,
               extractTestCases(problemContent.body),
-              targetLanguage,
+              codingLanguage,
               {
                 starterCode,
                 selectedLanguageLabel,
-                previousFeedback: classifyFailureFeedback(failureFeedback),
+                screenshotBase64: statementScreenshotBase64,
+                previousFeedback: failureFeedback
+                  ? `${classifyFailureFeedback(failureFeedback)}\nJudge Output:\n${failureFeedback}`
+                  : '',
                 attempt
               }
             );
@@ -928,7 +947,7 @@ async function run() {
             }
 
             const code = solveResult.code;
-            if (!code || looksTruncated(code)) {
+            if (!code || looksTruncated(code, codingLanguage)) {
               failureFeedback = 'Generated code appears truncated. Regenerate full compilable code preserving starter scaffold.';
               console.log(`  [Worker ${workerId}] Code truncated, retrying without submit...`);
               continue;
@@ -953,7 +972,7 @@ async function run() {
             if (result === 'pass') {
               metrics.problemsSolved += 1;
               console.log(`  [Worker ${workerId}] ✓ Passed! Verdict: ${submitResult.verdict}`);
-              commitSolution(solveResult.cacheKey, { code, language: targetLanguage });
+              commitSolution(solveResult.cacheKey, { code, language: codingLanguage });
               break;
             }
 

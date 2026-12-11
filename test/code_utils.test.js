@@ -37,11 +37,14 @@ test('looksTruncated flags cut-off code and accepts complete code', () => {
   assert.equal(looksTruncated('public int f() { return a.'), true);
   assert.equal(looksTruncated('public int f() { return'), true);
   assert.equal(looksTruncated('public int f() { return 1; }'), false);
+  assert.equal(looksTruncated('SELECT id, name FROM users ORDER BY id', 'SQL'), false);
+  assert.equal(looksTruncated('SELECT id FROM', 'SQL'), true);
 });
 
 test('extractLikelyCode drops <think> blocks and leading prose', () => {
   const raw = '<think>hmm</think>Here is the code:\npublic class Solution { }';
   assert.equal(extractLikelyCode(raw), 'public class Solution { }');
+  assert.equal(extractLikelyCode('Here is the query:\nSELECT * FROM mall;', 'SQL'), 'SELECT * FROM mall;');
 });
 
 test('stripCodeComments (Java) removes comments but keeps string contents', () => {

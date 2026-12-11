@@ -22,8 +22,8 @@ export const SEL = {
   editorInput:    '.monaco-editor textarea',
 
   // Buttons
-  submitBtn:      'button.cr-judge-action--submit, button:has-text("Submit"), a:has-text("Submit")',
-  testBtn:        'button.cr-judge-action--test, button:has-text("Test with custom input")',
+  submitBtn:      'button.cr-judge-action--submit:not(.cr-judge-debug), button:has-text("Submit"), a:has-text("Submit")',
+  testBtn:        'button.cr-judge-action--test, button.cr-judge-debug, button:has-text("Test with custom input")',
 
   // Result
   resultPass:     '.test-result:has-text("Passed")',
@@ -31,7 +31,7 @@ export const SEL = {
 
   // Scaler uses CSS-modules, so class names carry a build hash (e.g. Submit-module_btn__tpMzw) that changes
   // on every deploy. Match the stable prefix with [class*=...] instead of the full hashed name.
-  botWidgets:     '[class*="SolveBot"], [class*="Companion-module_root"]',
+  botWidgets:     '[class*="SolveBot"], [class*="Companion-module_root"], .tour-guide',
   ideContainer:   '#vscode-ide, [class*="EditorLayout-module_container"], .code-editor-layer',
   labLaunchBtn:   '[class*="LaunchButton-module_btn"]',
   // Real lab page: the Run Task button is `a.Tappable-module_root.Submit-module_btn...`. A HIDDEN "Run Task" link inside

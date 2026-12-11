@@ -1,4 +1,5 @@
 import { SEL } from './config.js';
+import { purgeBotWidgets } from './page_utils.js';
 
 async function setMonacoValue(page, code) {
   return page.evaluate((src) => {
@@ -68,38 +69,74 @@ async function waitForVerdict(page, timeoutMs = 55000) {
 
   while (Date.now() - start < timeoutMs) {
     const snapshot = await page.evaluate(() => {
-      const bodyText = (document.body.innerText || '').replace(/\s+/g, ' ').trim();
-      const lower = bodyText.toLowerCase();
+      // 1. Check if the judge is still actively evaluating (circular loader or "Please wait while we are evaluating")
+      const statusContainer = document.querySelector('.cr-submission-status-container, [class*="submission-status"]');
+      const statusText = (statusContainer?.innerText || '').replace(/\s+/g, ' ').trim();
+      const statusLower = statusText.toLowerCase();
+      const isEvaluating = Boolean(
+        statusContainer?.querySelector('.circular-loader, [class*="loader"], [class*="spinner"]') ||
+        /please wait while we are evaluating|evaluating|judging|submitting/.test(statusLower)
+      );
 
-      const finalVerdictMatch = bodyText.match(/Final\s+Verdict\s*[:-]?\s*([^\n]+)/i);
+      // 2. Read verdict ONLY from judge/result containers — NEVER from Monaco editor code, sidebar, or problem statement!
+      const judgeNodes = Array.from(document.querySelectorAll(
+        '.cr-submission-status-container, .cr-p-judge-container, [class*="submission-status"], [class*="judge-result"], [class*="test-result"]'
+      ));
+      let judgeText = judgeNodes
+        .map((el) => (el.innerText || '').trim())
+        .filter(Boolean)
+        .join('\n')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      // Fallback for simplified mock DOMs that lack Scaler's .cr-submission-status-container
+      if (!judgeText) {
+        const clone = document.body?.cloneNode(true);
+        if (clone) {
+          clone.querySelectorAll('.monaco-editor, .ug-sidebar, .sidebar, nav, .cr-p-statement, .tour-guide, [class*="Companion-module_root"], [class*="SolveBot"]').forEach((el) => el.remove());
+          judgeText = (clone.innerText || '').replace(/\s+/g, ' ').trim();
+        }
+      }
+
+      const lower = judgeText.toLowerCase();
+      const finalVerdictMatch = judgeText.match(/Final\s+Verdict\s*[:-]?\s*([^\n]+)/i);
       const finalVerdict = finalVerdictMatch ? (finalVerdictMatch[1] || '').trim() : '';
+
+      const solvedBadge = Array.from(document.querySelectorAll('.cr-p-heading .status-tag-2--success'))
+        .some((el) => /\bsolved\b|\baccepted\b/i.test(el.innerText || ''));
 
       const failureSignals = [
         'wrong answer',
-        'failed',
         'compilation error',
         'compile error',
         'runtime error',
         'time limit exceeded',
         'memory limit exceeded',
         'syntax error',
-        'exception'
+        'error in your sql syntax',
+        'unknown column',
+        'exception',
+        'failed'
       ];
 
-      const hasFailureSignal = failureSignals.some((s) => lower.includes(s));
-      const hasCorrectVerdict = /correct\s+answer/i.test(finalVerdict);
-      const hasAccepted = lower.includes('all test cases passed') || lower.includes('accepted');
-
-      const feedbackText = bodyText;
+      const hasFailureSignal = !isEvaluating && failureSignals.some((s) => lower.includes(s));
+      const hasCorrectVerdict = !isEvaluating && (/correct\s+answer/i.test(finalVerdict) || solvedBadge);
+      const hasAccepted = !isEvaluating && (lower.includes('all test cases passed') || /\baccepted\b/i.test(lower));
 
       return {
+        isEvaluating,
         hasFailureSignal,
         hasCorrectVerdict,
         hasAccepted,
         finalVerdict,
-        feedbackText
+        feedbackText: judgeText
       };
     });
+
+    if (snapshot.isEvaluating) {
+      await page.waitForTimeout(300);
+      continue;
+    }
 
     if (snapshot.hasCorrectVerdict || snapshot.hasAccepted) {
       return {
@@ -117,10 +154,10 @@ async function waitForVerdict(page, timeoutMs = 55000) {
       };
     }
 
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(250);
   }
 
-  const fallbackText = await page.locator('body').innerText().catch(() => '');
+  const fallbackText = await page.locator('.cr-submission-status-container, [class*="submission-status"]').first().innerText().catch(() => '');
   return {
     status: 'timeout',
     verdict: 'Timeout waiting for verdict',
@@ -168,8 +205,9 @@ export async function injectAndSubmit(page, code, { verdictTimeoutMs = 55000 } =
     await page.waitForTimeout(200);
   }
 
-  // Dismiss optional helper modal if it appears (non-blocking)
+  // Dismiss optional helper modal or walkthrough tour overlay if it appears (non-blocking)
   page.locator('a:has-text("No! I clicked by mistake")').first().click().catch(() => {});
+  await purgeBotWidgets(page);
 
   // Guard submit button — check it exists before clicking
   const submitLocator = page.locator(SEL.submitBtn).first();
@@ -181,7 +219,13 @@ export async function injectAndSubmit(page, code, { verdictTimeoutMs = 55000 } =
       feedback: 'Submit button not visible — session may have expired or wrong page loaded.'
     };
   }
-  await submitLocator.click();
+  try {
+    await submitLocator.click({ timeout: 10000 });
+  } catch {
+    // Late tour-guide / widget overlay may have mounted right before click: purge and retry once.
+    await purgeBotWidgets(page);
+    await submitLocator.click();
+  }
 
   const verdict = await waitForVerdict(page, verdictTimeoutMs);
   if (verdict.status === 'timeout') {

@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { launchBrowser } from './helpers/browser.js';
 import { SEL } from '../config.js';
 import { slurpMCQContext } from '../mcq_handler.js';
-import { collectAssignmentProblems, detectProblemType, getProblemSolveState, isProblemHref, isProblemLocked, looksSolved } from '../scaler_page.js';
+import { collectAssignmentProblems, detectProblemType, getProblemSolveState, isProblemHref, isProblemLocked, looksSolved, resolveActualProblemLanguage, selectProblemLanguage } from '../scaler_page.js';
+import { injectAndSubmit } from '../injector.js';
 
 let browser;
 before(async () => { browser = await launchBrowser(); });
@@ -278,5 +279,80 @@ test('locked Assignment tab (cr-icon-locked / cr-locked-tab) is accurately detec
   const page = await pageWith(lockedHtml);
   assert.equal(await isProblemLocked(page), true);
   assert.equal(await detectProblemType(page, { timeoutMs: 2000 }), 'locked');
+  await page.close();
+});
+
+test('SQL coding page: picks MySQL language even when fallback is Java, removes tour-guide overlay, ignores cr-judge-debug button, and ignores Monaco "Exception" text during verdict wait', async () => {
+  const SQL_HTML = `${heading('Q4. Human traffic <span class="h5 uppercase m-l-10">sql</span>', '<span class="status-tag-2 status-tag-2--attention status-tag-2--small">Unsolved</span>')}
+    <div class="cr-p-statement">Write a SQL query to find consecutive mall visits.</div>
+    <div class="cr-editor-toolbar-select"><div class="css-1uccc91-singleValue">MySQL (MySQL 5.6)</div><input id="react-select-2-input" type="text"></div>
+    <div data-mode-id="mysql"><div class="monaco-editor"><span>throws Exception</span><textarea class="inputarea"></textarea></div></div>
+    <div class="cr-submission-status-container" id="status"><span class="h5 hint">Output goes here..Debug/Submit</span></div>
+    <div class="me-cr-code-editor-actions">
+      <div id="sql_debug_output"><button class="tappable ce-btn btn btn-primary cr-judge-action cr-judge-action--submit cr-judge-debug" id="debugBtn">Run and See Output</button></div>
+      <button class="tappable ce-btn btn btn-primary cr-judge-action cr-judge-action--submit btn btn-primary btn-small btn-long" id="realSubmit">Submit</button>
+    </div>
+    <div class="tour-guide" style="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.5);">Tour overlay</div>
+    <script>
+      window.__sqlText = '';
+      window.__debugClicks = 0;
+      window.__submitClicks = 0;
+      window.monaco = { editor: { getModels: () => [{ setValue: (v) => { window.__sqlText = v; }, getValue: () => window.__sqlText }] } };
+      document.getElementById('debugBtn').addEventListener('click', () => { window.__debugClicks++; });
+      document.getElementById('realSubmit').addEventListener('click', () => {
+        window.__submitClicks++;
+        const st = document.getElementById('status');
+        st.innerHTML = '<div class="circular-loader"></div><span>Please wait while we are evaluating</span>';
+        setTimeout(() => { st.innerHTML = '<div>Final Verdict: Correct Answer</div>'; }, 250);
+      });
+    </script>`;
+
+  const page = await pageWith(SQL_HTML, 'Human traffic - Problem | Scaler Academy');
+  assert.equal(await selectProblemLanguage(page, 'Java'), false, 'must not override SQL-only editor with Java');
+  const resolved = await resolveActualProblemLanguage(page, 'Java');
+  assert.equal(resolved.language, 'SQL');
+  assert.equal(resolved.label, 'MySQL (MySQL 5.6)');
+
+  const submit = page.locator(SEL.submitBtn).first();
+  assert.equal((await submit.innerText()).trim(), 'Submit', 'must skip cr-judge-debug "Run and See Output"');
+
+  const res = await injectAndSubmit(page, 'SELECT visit_id, visit_date, people FROM mall;', { verdictTimeoutMs: 5000 });
+  assert.equal(res.status, 'pass');
+  assert.equal(await page.evaluate(() => window.__debugClicks), 0);
+  assert.equal(await page.evaluate(() => window.__submitClicks), 1);
+  await page.close();
+});
+
+test('multi-language coding page: respects user configured language preference from dropdown options', async () => {
+  const MULTI_HTML = `${heading('Q1. Two Sum', '<span class="status-tag-2 status-tag-2--attention status-tag-2--small">Unsolved</span>')}
+    <div class="cr-p-statement">Find indices adding to target.</div>
+    <div class="cr-editor-toolbar-select">
+      <div class="css-1uccc91-singleValue" id="langVal">Java Array</div>
+      <input id="react-select-2-input" type="text">
+      <div class="css-menu" id="langMenu" style="display:none">
+        <div class="css-option" data-val="C++ 17">C++ 17</div>
+        <div class="css-option" data-val="Java Array">Java Array</div>
+        <div class="css-option" data-val="Python 3">Python 3</div>
+      </div>
+    </div>
+    <script>
+      const input = document.getElementById('react-select-2-input');
+      const menu = document.getElementById('langMenu');
+      const val = document.getElementById('langVal');
+      input.addEventListener('click', () => { menu.style.display = 'block'; });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          if (val.innerText !== 'Python 3') val.innerText = 'Python 3';
+          menu.style.display = 'none';
+        }
+      });
+    </script>`;
+
+  const page = await pageWith(MULTI_HTML, 'Two Sum - Problem | Scaler Academy');
+  const switched = await selectProblemLanguage(page, 'Python');
+  assert.equal(switched, true);
+  const resolved = await resolveActualProblemLanguage(page, 'Python');
+  assert.equal(resolved.language, 'Python');
+  assert.equal(resolved.label, 'Python 3');
   await page.close();
 });

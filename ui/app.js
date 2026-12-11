@@ -508,6 +508,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const inputGeminiKey = document.getElementById('inputGeminiKey');
   const btnToggleGeminiKey = document.getElementById('btnToggleGeminiKey');
   const selectGeminiModel = document.getElementById('selectGeminiModel');
+  const selectPreferredLanguage = document.getElementById('selectPreferredLanguage');
   const btnTestGeminiKey = document.getElementById('btnTestGeminiKey');
   const testKeyFeedback = document.getElementById('testKeyFeedback');
   const inputBitsEmail = document.getElementById('inputBitsEmail');
@@ -527,6 +528,9 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (selectGeminiModel && s.geminiModel) {
         selectGeminiModel.value = s.geminiModel;
+      }
+      if (selectPreferredLanguage && s.preferredLanguage) {
+        selectPreferredLanguage.value = s.preferredLanguage;
       }
       if (inputBitsEmail && s.bitsEmail) {
         inputBitsEmail.value = s.bitsEmail;
@@ -621,6 +625,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const payload = {
           geminiApiKey: inputGeminiKey?.value?.trim() || undefined,
           geminiModel: selectGeminiModel?.value || undefined,
+          preferredLanguage: selectPreferredLanguage?.value || undefined,
           bitsEmail: inputBitsEmail?.value?.trim() || undefined,
           bitsPassword: inputBitsPass?.value || undefined,
           scalerEmail: inputScalerEmail?.value?.trim() || undefined,

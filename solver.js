@@ -226,9 +226,19 @@ export function assertProviderConfigured() {
 }
 
 function isLikelyCompleteCode(code, language) {
-  if (!code || code.length < 20) return false;
+  const isSql = /\b(sql|mysql|postgres|sqlite)\b/i.test(language || '');
+  const minLen = isSql ? 12 : 20;
+  if (!code || code.length < minLen) return false;
   if (!hasBalancedBrackets(code)) return false;
-  if (looksTruncated(code)) return false;
+  if (looksTruncated(code, language)) return false;
+
+  if (isSql) {
+    // Reject mixed Java/Python/JS code wrapped around SQL!
+    if (/\b(public\s+class|import\s+java|System\.out|BufferedReader|def\s+\w+\s*:|console\.log)\b/i.test(code)) {
+      return false;
+    }
+    return /\b(select|with|insert|update|delete|create)\b/i.test(code);
+  }
 
   if (/java/i.test(language)) {
     if (!/}\s*$/.test(code)) return false;
@@ -243,9 +253,10 @@ function isLikelyCompleteCode(code, language) {
 }
 
 function isSafeBestEffort(code, language) {
-  if (!code || code.length < 80) return false;
+  const isSql = /\b(sql|mysql|postgres|sqlite)\b/i.test(language || '');
+  if (!code || code.length < (isSql ? 16 : 80)) return false;
   if (!hasBalancedBrackets(code)) return false;
-  if (looksTruncated(code)) return false;
+  if (looksTruncated(code, language)) return false;
   return isLikelyCompleteCode(code, language);
 }
 
@@ -964,14 +975,40 @@ export async function solve(questionText, testCases, language, options = {}) {
   const previousFeedback = (options.previousFeedback || '').slice(0, 6000);
   const compactFeedback = stripCodeComments(previousFeedback, language).slice(0, 2500);
   const selectedLanguageLabel = (options.selectedLanguageLabel || '').slice(0, 120);
-  const starterSignatures = /java/i.test(language) ? extractJavaMethodSignatures(starterCodeForPrompt) : [];
+  const starterSignatures = /java/i.test(language) && !/javascript/i.test(language) ? extractJavaMethodSignatures(starterCodeForPrompt) : [];
   const requiredMethodNames = extractRequiredMethodNames(starterCodeForPrompt, language);
   const solveAttempt = options.attempt || 1;
+  const isSql = /\b(sql|mysql|postgres|sqlite)\b/i.test(language || '') || /\b(mysql|postgres|sqlite|sql)\b/i.test(selectedLanguageLabel || '');
+  const screenshot64 = options.screenshotBase64 || null;
+
+  const languageRules = isSql
+    ? `Rules:
+- Return ONLY raw SQL query code to execute directly in the SQL database (${selectedLanguageLabel || language}).
+- NEVER output Java, Python, JavaScript, \`public class\`, \`System.out.println\`, string variables, or markdown backticks.
+- Do not include any SQL comments (-- or /* */) or explanations.
+- Check Selected Runtime Label carefully:
+  * If MySQL 5.6 (or < 8.0), DO NOT use CTEs (\`WITH\`) or window functions (\`ROW_NUMBER()\`, \`RANK()\`, \`DENSE_RANK()\`, \`OVER(...)\`) — use standard MySQL 5.6 correlated subqueries, self-joins, or session variables (\`@...\`).
+  * If MySQL 8.0 or PostgreSQL, standard CTEs and window functions are supported.
+- If a dataset schema/sample image is attached, read all exact table names, column names, types, and expected column aliases directly from it.
+- End your query with a semicolon \`;\`.`
+    : `Rules:
+- Return ONLY the final code to paste in editor.
+- Do not wrap output in markdown or backticks.
+- Do not include any comments in the code.
+- ABSOLUTE OUTPUT CONTRACT: output must not contain //, /*, or */.
+- Follow the existing starter code format and required function/class names exactly.
+- DO NOT rename any required function/method/class name from starter code.
+- If starter code provides a class/function scaffold, keep that scaffold and fill only required logic.
+- For Java: never invent a different public class name than scaffold expects.
+- For Java: keep method names, parameter types, and return types EXACTLY as in starter code.
+- Do not replace arrays with ArrayList unless starter code already uses ArrayList.
+- Use previous feedback to fix errors from prior attempt.
+- Provide an optimized implementation appropriate for input constraints.`;
 
   const prompt = `
-You are an expert coder solving a programming assignment on an online judge.
-Output ONLY raw code with no explanation and no markdown fences.
-Your code must be COMPLETE and compilable.
+You are an expert ${isSql ? 'SQL database engineer' : 'coder'} solving a programming assignment on an online judge.
+Output ONLY raw ${isSql ? 'SQL query' : 'code'} with no explanation and no markdown fences.
+Your ${isSql ? 'query' : 'code'} must be COMPLETE and executable.
 
 Language: ${language}
 Selected Runtime Label: ${selectedLanguageLabel || '[Unknown]'}
@@ -993,19 +1030,7 @@ ${starterCodeForPrompt || '[No starter code captured]'}
 Previous Attempt Feedback (compile/runtime/wrong answer):
 ${compactFeedback || '[No previous feedback]'}
 
-Rules:
-- Return ONLY the final code to paste in editor.
-- Do not wrap output in markdown or backticks.
-- Do not include any comments in the code.
-- ABSOLUTE OUTPUT CONTRACT: output must not contain //, /*, or */.
-- Follow the existing starter code format and required function/class names exactly.
-- DO NOT rename any required function/method/class name from starter code.
-- If starter code provides a class/function scaffold, keep that scaffold and fill only required logic.
-- For Java: never invent a different public class name than scaffold expects.
-- For Java: keep method names, parameter types, and return types EXACTLY as in starter code.
-- Do not replace arrays with ArrayList unless starter code already uses ArrayList.
-- Use previous feedback to fix errors from prior attempt.
-- Provide an optimized implementation appropriate for input constraints.
+${languageRules}
 ${requiredMethodNames.length ? `\nMandatory Method Names (must appear unchanged):\n- ${requiredMethodNames.join('\n- ')}` : ''}
 ${starterSignatures.length ? `\nMandatory Java Signatures:\n- ${starterSignatures.join('\n- ')}` : ''}
 `;
@@ -1032,11 +1057,15 @@ ${starterSignatures.length ? `\nMandatory Java Signatures:\n- ${starterSignature
       ? prompt
       : buildRetryPrompt(prompt, previousFailureFeedback, modelAttempt, language, selectedLanguageLabel, requiredMethodNames, starterSignatures);
 
-    for (const i of (shouldSkipGemini() ? [] : geminiKeyOrder())) {
-      if (shouldSkipGemini()) break;
+    for (const i of (shouldSkipGemini() && !screenshot64 ? [] : geminiKeyOrder({ vision: Boolean(screenshot64) }))) {
+      if (shouldSkipGemini() && !screenshot64) break;
 
+      const parts = [{ text: attemptPrompt }];
+      if (screenshot64) {
+        parts.unshift({ inlineData: { mimeType: 'image/png', data: screenshot64 } });
+      }
       const gResult = await callGemini(i,
-        [{ role: 'user', parts: [{ text: attemptPrompt }] }],
+        [{ role: 'user', parts }],
         { maxOutputTokens: MAX_OUTPUT_TOKENS, temperature: 0.2 }
       );
 
@@ -1056,7 +1085,7 @@ ${starterSignatures.length ? `\nMandatory Java Signatures:\n- ${starterSignature
         continue;
       }
 
-      const code = stripCodeComments(extractLikelyCode(gResult.text || ''), language);
+      const code = stripCodeComments(extractLikelyCode(gResult.text || '', language), language);
 
       if (code.length > bestCandidate.length) {
         bestCandidate = code;
@@ -1081,7 +1110,7 @@ ${starterSignatures.length ? `\nMandatory Java Signatures:\n- ${starterSignature
         solverStats.groqRequests += 1;
         const groqResult = await generateWithGroq(attemptPrompt, groqModel);
         if (groqResult.ok) {
-          const code = stripCodeComments(extractLikelyCode(groqResult.text || ''), language);
+          const code = stripCodeComments(extractLikelyCode(groqResult.text || '', language), language);
           if (code.length > bestCandidate.length) {
             bestCandidate = code;
           }
@@ -1111,7 +1140,7 @@ ${starterSignatures.length ? `\nMandatory Java Signatures:\n- ${starterSignature
       solverStats.grokRequests += 1;
       const grokResult = await generateWithGrok(attemptPrompt);
       if (grokResult.ok) {
-        const code = stripCodeComments(extractLikelyCode(grokResult.text || ''), language);
+        const code = stripCodeComments(extractLikelyCode(grokResult.text || '', language), language);
         if (code.length > bestCandidate.length) {
           bestCandidate = code;
         }

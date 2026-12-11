@@ -399,6 +399,7 @@ app.get('/api/settings', (req, res) => {
     hasGeminiKey: Boolean(geminiKey),
     geminiKeyMasked: maskedKey,
     geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    preferredLanguage: process.env.PREFERRED_LANGUAGE || 'auto',
     bitsEmail: process.env.BITS_EMAIL || '',
     hasBitsPass: Boolean(process.env.BITS_PASS),
     scalerEmail: process.env.SCALER_EMAIL || '',
@@ -409,7 +410,7 @@ app.get('/api/settings', (req, res) => {
 // 5. Update user credentials & API keys
 app.post('/api/settings', (req, res) => {
   try {
-    const { geminiApiKey, geminiModel, bitsEmail, bitsPassword, scalerEmail, scalerPassword } = req.body || {};
+    const { geminiApiKey, geminiModel, preferredLanguage, bitsEmail, bitsPassword, scalerEmail, scalerPassword } = req.body || {};
     const updates = {};
 
     if (geminiApiKey) {
@@ -417,6 +418,7 @@ app.post('/api/settings', (req, res) => {
       updates.GEMINI_API_KEY = geminiApiKey.trim();
     }
     if (geminiModel) updates.GEMINI_MODEL = geminiModel.trim();
+    if (preferredLanguage) updates.PREFERRED_LANGUAGE = preferredLanguage.trim();
     if (bitsEmail) updates.BITS_EMAIL = bitsEmail.trim();
     if (bitsPassword) updates.BITS_PASS = bitsPassword.trim();
     if (scalerEmail) updates.SCALER_EMAIL = scalerEmail.trim();

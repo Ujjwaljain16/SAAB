@@ -47,6 +47,23 @@ export function normalizeLanguageName(value) {
   return '';
 }
 
+/** Broader canonical language family detector used for smart multi-language / single-language adaptation. */
+export function canonicalLanguageFamily(value) {
+  const v = (value || '').toLowerCase();
+  if (!v || v === 'auto') return '';
+  if (/\b(mysql|postgres|postgresql|sqlite|tsql|plsql|oracle|sql)\b/.test(v)) return 'sql';
+  if (/\bjavascript\b|\bnode(\.js|js)?\b/.test(v)) return 'javascript';
+  if (/\btypescript\b/.test(v)) return 'typescript';
+  if (/\b(python|pypy|pyspark)\b/.test(v)) return 'python';
+  if (/\b(c\+\+|cpp)\b/.test(v)) return 'cpp';
+  if (/\bcsharp\b|\bc#\b/.test(v)) return 'csharp';
+  if (/\bgolang\b|\bgo\b/.test(v)) return 'go';
+  if (/\bscala\b/.test(v)) return 'scala';
+  if (/\bkotlin\b/.test(v)) return 'kotlin';
+  if (/(^|\b)java(\b|$)/.test(v)) return 'java';
+  return '';
+}
+
 export async function getCurrentSelectedLanguage(page) {
   return page.evaluate((inputSelector) => {
     const input = document.querySelector(inputSelector);
@@ -65,34 +82,154 @@ export async function getCurrentSelectedLanguage(page) {
 export async function getCurrentSelectedLanguageLabel(page) {
   return page.evaluate((inputSelector) => {
     const input = document.querySelector(inputSelector);
-    if (!input) return '';
-    const selectRoot = input.closest('[class*="select"]') || input.parentElement;
-    return (selectRoot?.innerText || '').replace(/\s+/g, ' ').trim();
+    if (input) {
+      const selectRoot = input.closest('[class*="select"]') || input.parentElement;
+      const label = (selectRoot?.innerText || '').replace(/\s+/g, ' ').trim();
+      if (label) return label;
+    }
+    const singleVal = document.querySelector('[class*="singleValue"]');
+    if (singleVal) {
+      return (singleVal.innerText || '').replace(/\s+/g, ' ').trim();
+    }
+    return '';
   }, SEL.problemLanguageInput).catch(() => '');
 }
 
-export async function selectProblemLanguage(page, targetLanguage) {
+/**
+ * Opens the problem's React-Select language dropdown briefly to inspect every language option allowed
+ * by Scaler for this specific problem (e.g. `['MySQL (MySQL 5.6)']` vs `['C++', 'Java', 'Python 3']`).
+ */
+export async function getAvailableLanguageOptions(page) {
+  const languageInput = page.locator(SEL.problemLanguageInput).first();
+  if ((await languageInput.count()) === 0) {
+    return [];
+  }
+
+  try {
+    const control = page.locator(`${SEL.problemLanguageInput}`).first().locator('xpath=ancestor::*[contains(@class,"control")][1]');
+    if ((await control.count()) > 0) {
+      await control.click({ force: true, timeout: 2000 }).catch(() => {});
+    } else {
+      await languageInput.click({ force: true, timeout: 2000 }).catch(() => {});
+    }
+    await page.waitForTimeout(200);
+    const options = await page.evaluate(() => {
+      return Array.from(document.querySelectorAll('[class*="-option"], [role="option"]'))
+        .map((el) => (el.innerText || '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+    }).catch(() => []);
+    await page.keyboard.press('Escape').catch(() => {});
+    return Array.from(new Set(options));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Inspects the live problem page (language dropdown, Monaco mode attribute, and header badge)
+ * to determine the ACTUAL coding language the online judge expects.
+ */
+export async function resolveActualProblemLanguage(page, fallbackLanguage = 'Java') {
+  const detected = await page.evaluate((inputSelector) => {
+    let label = '';
+    const input = document.querySelector(inputSelector);
+    if (input) {
+      const selectRoot = input.closest('[class*="select"]') || input.parentElement;
+      label = (selectRoot?.innerText || '').replace(/\s+/g, ' ').trim();
+    }
+    if (!label) {
+      const singleVal = document.querySelector('[class*="singleValue"]');
+      if (singleVal) label = (singleVal.innerText || '').replace(/\s+/g, ' ').trim();
+    }
+    const monacoWrapper = document.querySelector('[data-mode-id]');
+    const modeId = (monacoWrapper?.getAttribute('data-mode-id') || '').toLowerCase();
+    const badgeText = Array.from(document.querySelectorAll('.cr-p-heading .uppercase, .me-cr-problem .uppercase'))
+      .map((el) => (el.innerText || '').trim().toLowerCase())
+      .join(' ');
+    return { label, modeId, badgeText };
+  }, SEL.problemLanguageInput).catch(() => ({ label: '', modeId: '', badgeText: '' }));
+
+  const combined = `${detected.label} ${detected.modeId} ${detected.badgeText}`.toLowerCase();
+  if (/\b(mysql|postgres|postgresql|sqlite|tsql|plsql|oracle|sql)\b/.test(combined)) {
+    return { language: 'SQL', label: detected.label || 'SQL' };
+  }
+  if (/\b(python|pypy|pyspark)\b/.test(combined)) {
+    return { language: 'Python', label: detected.label || 'Python' };
+  }
+  if (/\b(c\+\+|cpp)\b/.test(combined)) {
+    return { language: 'C++', label: detected.label || 'C++' };
+  }
+  if (/\bjavascript\b|\bnode\b/.test(combined)) {
+    return { language: 'JavaScript', label: detected.label || 'JavaScript' };
+  }
+  if (/\bjava\b/.test(combined)) {
+    return { language: 'Java', label: detected.label || 'Java' };
+  }
+  return { language: fallbackLanguage === 'auto' ? 'Java' : (fallbackLanguage || 'Java'), label: detected.label || '' };
+}
+
+export async function selectProblemLanguage(page, preferredLanguage = 'auto') {
+  const actual = await resolveActualProblemLanguage(page, preferredLanguage);
+  const targetFamily = canonicalLanguageFamily(preferredLanguage);
+
+  // If user chose `auto` or didn't request a specific language, stay with whatever the problem opened in.
+  if (!targetFamily) {
+    return false;
+  }
+
   const languageInput = page.locator(SEL.problemLanguageInput).first();
   if ((await languageInput.count()) === 0) {
     return false;
   }
 
-  const target = normalizeLanguageName(targetLanguage);
-  if (!target) return false;
+  // Inspect actual options offered by THIS specific problem.
+  // If the problem only allows MySQL / Python / etc. and does NOT offer the user's preferred language,
+  // adapt automatically to the problem's available language instead of failing or forcing Java!
+  const availableOptions = await getAvailableLanguageOptions(page);
+  if (availableOptions.length > 0) {
+    const matchingOption = availableOptions.find((opt) => canonicalLanguageFamily(opt) === targetFamily);
+    if (!matchingOption) {
+      return false;
+    }
+    if (canonicalLanguageFamily(actual.label) === targetFamily) {
+      return true;
+    }
+    const desiredText = /java/i.test(matchingOption) && availableOptions.some((o) => /java array/i.test(o)) && targetFamily === 'java'
+      ? availableOptions.find((o) => /java array/i.test(o))
+      : matchingOption;
 
-  const current = await getCurrentSelectedLanguage(page);
-  if (current === target) {
-    return true;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await languageInput.click({ force: true }).catch(() => {});
+      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A').catch(() => {});
+      await page.keyboard.type(desiredText, { delay: 15 }).catch(() => {});
+      await page.keyboard.press('Enter').catch(() => {});
+      await page.waitForTimeout(300);
+      const updated = await resolveActualProblemLanguage(page, preferredLanguage);
+      if (canonicalLanguageFamily(updated.label || updated.language) === targetFamily) {
+        return true;
+      }
+    }
+    return false;
   }
 
-  const desired = /java/i.test(targetLanguage) ? 'Java Array' : targetLanguage;
+  // Fallback when dropdown menu did not expose option nodes (e.g., locked/single-option or simplified DOM)
+  if (canonicalLanguageFamily(actual.label || actual.language) === targetFamily) {
+    return true;
+  }
+  if (actual.language === 'SQL') {
+    return false;
+  }
 
+  const target = normalizeLanguageName(preferredLanguage);
+  if (!target) return false;
+
+  const desired = /java/i.test(preferredLanguage) ? 'Java Array' : preferredLanguage;
   for (let attempt = 1; attempt <= 3; attempt++) {
     await languageInput.click({ force: true }).catch(() => {});
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A').catch(() => {});
     await page.keyboard.type(desired, { delay: 15 }).catch(() => {});
     await page.keyboard.press('Enter').catch(() => {});
-    if (/java/i.test(targetLanguage)) {
+    if (/java/i.test(preferredLanguage)) {
       await page.keyboard.press('Enter').catch(() => {});
     }
     await page.waitForTimeout(300);
