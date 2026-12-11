@@ -110,6 +110,22 @@ test('per-MINUTE 429 pauses but never marks a provider out of quota', async () =
   assert.ok(cooldown > 0 && cooldown <= 2500, `expected a ~2s lane cooldown, got ${cooldown}ms`);
 });
 
+test('HTTP 400 json_validate_failed does NOT trip Groq circuit breaker across calls', async () => {
+  let reqCount = 0;
+  const prev = nextResponse;
+  nextResponse = () => {
+    reqCount += 1;
+    if (reqCount <= 4) {
+      return { status: 400, body: { error: { message: 'Failed to generate JSON. Please adjust your prompt.' } } };
+    }
+    return { status: 200, body: { choices: [{ message: { content: JSON.stringify({ bestOptionIndex: 0, reasoning: 'ok' }) } }] } };
+  };
+  const res = await solver.solveMCQ({ ...MCQ, title: 'JsonFormatFallbackTest' });
+  nextResponse = prev;
+  assert.equal(res.bestOptionIndex, 0);
+  assert.equal(solver.getProviderTelemetry().providers.groq.circuit, 'CLOSED');
+});
+
 test('per-DAY 429 marks the provider dead: run is told to stop and no further calls are made', async () => {
   nextResponse = rateLimited('Rate limit reached for model m1 on tokens per day (TPD): Limit 100000, Used 100000. Please try again in 3h.');
   const res = await solver.solveMCQ({ ...MCQ, title: 'Q5' });

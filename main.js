@@ -444,6 +444,7 @@ async function run() {
 
       // Spawn Page Pool
       const requeuedProblems = new Set();
+      const skippedInPass = new Set();
       const poolSize = Math.min(SOLVE_CONCURRENCY, pendingProblems.length);
       const workerPages = [];
       workerPages.push(mainPage); // Main page serves as worker 0
@@ -587,6 +588,7 @@ async function run() {
 
           if (ONLY_MCQ && type !== 'mcq') {
             console.log(`  [Worker ${workerId}] ⏭️ Skipping non-MCQ problem (--only-mcq active): ${problem.title}`);
+            skippedInPass.add(canonicalProblemUrl(solveUrl));
             log.push({ title: problem.title, result: 'skipped' });
             classAllPassed = false;
             continue;
@@ -594,6 +596,7 @@ async function run() {
 
           if (ONLY_LABS && type !== 'lab' && type !== 'vscode') {
             console.log(`  [Worker ${workerId}] ⏭️ Skipping non-lab problem (--only-labs active): ${problem.title}`);
+            skippedInPass.add(canonicalProblemUrl(solveUrl));
             log.push({ title: problem.title, result: 'skipped' });
             classAllPassed = false;
             continue;
@@ -604,6 +607,7 @@ async function run() {
           if (type === 'lab') {
             if (SKIP_LABS || ONLY_MCQ) {
               console.log(`  [Worker ${workerId}] ⏭️ Skipping terminal lab (${SKIP_LABS ? '--skip-labs' : '--only-mcq'} active): ${problem.title}`);
+              skippedInPass.add(canonicalProblemUrl(solveUrl));
               log.push({ title: problem.title, result: 'skipped' });
               classAllPassed = false;
               continue;
@@ -794,6 +798,7 @@ async function run() {
               const triedWrong = getWrongMCQOptions(makeMCQCacheKey(problemContent));
               if (triedWrong.length >= MAX_MCQ_TRIES) {
                 console.log(`  [Worker ${workerId}] Already tried ${triedWrong.length} wrong answers (limit ${MAX_MCQ_TRIES}); leaving it: ${problem.title}`);
+                skippedInPass.add(canonicalProblemUrl(solveUrl));
                 log.push({ title: problem.title, result: 'skipped' });
                 classAllPassed = false;
                 break;
@@ -801,6 +806,7 @@ async function run() {
 
               if (problemContent.attemptsLeft === 0) {
                 console.log(`  [Worker ${workerId}] No attempts left on this question; nothing to do (no AI call made): ${problem.title}`);
+                skippedInPass.add(canonicalProblemUrl(solveUrl));
                 log.push({ title: problem.title, result: 'skipped' });
                 classAllPassed = false;
                 break;
@@ -853,6 +859,7 @@ async function run() {
               console.log(`  [Worker ${workerId}] ✗ MCQ ${mcqInjectResult.verdict} (try ${mcqTry}/${MAX_MCQ_TRIES}): ${problem.title}`);
 
               if (mcqInjectResult.exhausted) {
+                skippedInPass.add(canonicalProblemUrl(solveUrl));
                 log.push({ title: problem.title, result: 'skipped' });
                 classAllPassed = false;
                 mcqFinished = true;
@@ -1046,10 +1053,10 @@ async function run() {
       const workers = workerPages.map((workerPage, i) => runWorker(workerPage, i));
       await Promise.all(workers);
 
-      // ReAct Multi-Pass Retry Sweep within this class
+      // ReAct Multi-Pass Retry Sweep within this class (excludes problems intentionally skipped by scope/attempts)
       const getRemainingUnsolved = () => problems.filter((p) => {
         const canonical = canonicalProblemUrl(p.solveUrl);
-        return !runState.completedProblems.has(canonical);
+        return !runState.completedProblems.has(canonical) && !skippedInPass.has(canonical);
       });
 
       let remainingUnsolved = getRemainingUnsolved();

@@ -668,6 +668,25 @@ async function generateWithGroq(promptText, modelName = GROQ_MODEL, maxTokens = 
       };
     }
 
+    // Model-not-found / decommissioned: retire only THAT model without tripping the circuit breaker for working Groq models!
+    if (res.status === 404 || /does not exist|not have access|model_not_found|decommissioned/i.test(errMsg)) {
+      deadGroqModels.add(modelName);
+      return {
+        ok: false,
+        type: 'model_unavailable',
+        message: errMsg
+      };
+    }
+
+    // Request-level JSON validation failure (HTTP 400): caller retries without response_format; never trip provider circuit breaker!
+    if (res.status === 400 && /json|failed_generation/i.test(errMsg)) {
+      return {
+        ok: false,
+        type: 'format_error',
+        message: errMsg
+      };
+    }
+
     groqCircuitBreaker.markFailure(new Error(errMsg));
     return {
       ok: false,
@@ -1421,10 +1440,9 @@ ${exampleOutput}`;
       ? Array.from(new Set([
           ...GROQ_MODELS,
           GROQ_MODEL,
-          'openai/gpt-oss-120b',
-          'qwen/qwen3.8-27b',
           'llama-3.3-70b-versatile',
-          'llama-3.1-8b-instant'
+          'qwen/qwen3-32b',
+          'openai/gpt-oss-120b'
         ])).filter((m) => Boolean(m) && !deadGroqModels.has(m))
       : [];
 
@@ -1433,7 +1451,7 @@ ${exampleOutput}`;
         try {
           solverStats.groqRequests++;
           let gResult = await generateWithGroq(textPrompt, modelToTry, 2048, "application/json");
-          if (!gResult.ok && gResult.type !== 'rate_limit') {
+          if (!gResult.ok && gResult.type === 'format_error') {
             gResult = await generateWithGroq(textPrompt, modelToTry, 2048, null);
           }
           if (gResult.ok) {
@@ -1441,6 +1459,8 @@ ${exampleOutput}`;
             if (normalized) {
               return { ...normalized, cacheKey };
             }
+          } else if (gResult.type === 'model_unavailable' || gResult.type === 'circuit_open') {
+            continue;
           } else if (gResult.type === 'rate_limit') {
             if (gResult.fatal) {
               deadGroqModels.add(modelToTry);
