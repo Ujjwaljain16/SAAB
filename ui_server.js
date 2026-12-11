@@ -148,28 +148,30 @@ app.get('/api/status', (req, res) => {
     return 'Graded Assessment';
   };
 
-  // Extract all distinct course slugs from live cache, runState, and runLog
+  // Extract currently enrolled course slugs.
+  // When liveCache has synced current-term courses from Coursera, treat it as authoritative so
+  // historical courses from past terms in bits-run-state.json / bits-run-log.json don't pollute this term's view.
   const courseSlugSet = new Set();
 
-  if (liveCache && Array.isArray(liveCache.courses)) {
+  if (liveCache && Array.isArray(liveCache.courses) && liveCache.courses.length > 0) {
     liveCache.courses.forEach((c) => {
       if (c.slug) courseSlugSet.add(c.slug);
     });
+  } else {
+    Object.keys(runState).forEach((url) => {
+      const m = url.match(/\/learn\/([^/?#]+)/);
+      if (m) courseSlugSet.add(m[1]);
+    });
+
+    runLog.forEach((item) => {
+      if (item.url) {
+        const m = item.url.match(/\/learn\/([^/?#]+)/);
+        if (m) courseSlugSet.add(m[1]);
+      }
+    });
   }
 
-  Object.keys(runState).forEach((url) => {
-    const m = url.match(/\/learn\/([^/?#]+)/);
-    if (m) courseSlugSet.add(m[1]);
-  });
-
-  runLog.forEach((item) => {
-    if (item.url) {
-      const m = item.url.match(/\/learn\/([^/?#]+)/);
-      if (m) courseSlugSet.add(m[1]);
-    }
-  });
-
-  // Ensure primary default enrolled BITS degree courses are present
+  // Fallback defaults only if nothing has ever been synced or run yet
   if (courseSlugSet.size === 0) {
     courseSlugSet.add('modern-databases');
     courseSlugSet.add('network-programming-client-server-programming');
@@ -185,7 +187,6 @@ app.get('/api/status', (req, res) => {
 
     // Sort by latest solved or highest week
     courseEntries.sort(([urlA, dataA], [urlB, dataB]) => {
-      // Prioritize week number
       const getWeek = (u) => {
         const m = u.match(/week-?(\d+)/i);
         return m ? parseInt(m[1], 10) : 0;
@@ -204,28 +205,36 @@ app.get('/api/status', (req, res) => {
       if (cObj && cObj.name) courseName = cObj.name;
     }
 
+    const coursePending = (liveCache && Array.isArray(liveCache.pending))
+      ? liveCache.pending.filter((d) => d.url && d.url.includes(slug))
+      : [];
+
     let currentQuiz = 'Graded Assessment';
     let quizUrl = '';
     let status = 'pending';
     let grade = null;
     let questionsSolved = null;
 
-    if (latestSolved) {
+    if (coursePending.length > 0) {
+      // Live dashboard shows pending work remaining for this term
+      const nextDue = coursePending[0];
+      currentQuiz = nextDue.title || 'Upcoming Graded Assessment';
+      quizUrl = nextDue.url || '';
+      status = 'pending';
+      grade = null;
+    } else if (latestSolved) {
       quizUrl = latestSolved[0];
       status = latestSolved[1].status || 'pass';
       grade = latestSolved[1].grade !== undefined ? latestSolved[1].grade : 100;
       questionsSolved = latestSolved[1].questionsSolved || 10;
       currentQuiz = formatQuizTitle(quizUrl);
-    } else {
-      // Check live cache deadlines for pending assignments
-      if (liveCache && Array.isArray(liveCache.deadlines)) {
-        const dObj = liveCache.deadlines.find((d) => d.url && d.url.includes(slug));
-        if (dObj) {
-          currentQuiz = dObj.title || 'Upcoming Graded Assessment';
-          quizUrl = dObj.url || '';
-          status = dObj.status || 'pending';
-          grade = dObj.grade || null;
-        }
+    } else if (liveCache && Array.isArray(liveCache.deadlines)) {
+      const dObj = liveCache.deadlines.find((d) => d.url && d.url.includes(slug));
+      if (dObj) {
+        currentQuiz = dObj.title || 'Upcoming Graded Assessment';
+        quizUrl = dObj.url || '';
+        status = dObj.status === 'COMPLETED' ? 'pass' : 'pending';
+        grade = dObj.grade || null;
       }
     }
 
@@ -238,6 +247,7 @@ app.get('/api/status', (req, res) => {
       status,
       grade,
       questionsSolved,
+      pendingCount: coursePending.length,
       totalQuizzesAttempted: courseEntries.length
     });
   }
@@ -404,6 +414,9 @@ app.get('/api/settings', (req, res) => {
     groqKeyMasked,
     geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
     preferredLanguage: process.env.PREFERRED_LANGUAGE || 'auto',
+    solveConcurrency: Number(process.env.SOLVE_CONCURRENCY) || 4,
+    apiSpacingMs: Number(process.env.API_SPACING_MS) || 2200,
+    targetSubjects: process.env.TARGET_SUBJECTS || '',
     bitsEmail: process.env.BITS_EMAIL || '',
     hasBitsPass: Boolean(process.env.BITS_PASS),
     scalerEmail: process.env.SCALER_EMAIL || '',
@@ -414,7 +427,19 @@ app.get('/api/settings', (req, res) => {
 // 5. Update user credentials & API keys
 app.post('/api/settings', (req, res) => {
   try {
-    const { geminiApiKey, groqApiKey, geminiModel, preferredLanguage, bitsEmail, bitsPassword, scalerEmail, scalerPassword } = req.body || {};
+    const {
+      geminiApiKey,
+      groqApiKey,
+      geminiModel,
+      preferredLanguage,
+      solveConcurrency,
+      apiSpacingMs,
+      targetSubjects,
+      bitsEmail,
+      bitsPassword,
+      scalerEmail,
+      scalerPassword
+    } = req.body || {};
     const updates = {};
 
     if (geminiApiKey) {
@@ -424,6 +449,13 @@ app.post('/api/settings', (req, res) => {
     if (groqApiKey) updates.GROQ_API_KEY = groqApiKey.trim();
     if (geminiModel) updates.GEMINI_MODEL = geminiModel.trim();
     if (preferredLanguage) updates.PREFERRED_LANGUAGE = preferredLanguage.trim();
+    if (Number(solveConcurrency) >= 1) updates.SOLVE_CONCURRENCY = String(Math.min(8, Math.max(1, Number(solveConcurrency))));
+    if (apiSpacingMs !== undefined && apiSpacingMs !== '' && Number(apiSpacingMs) >= 0) {
+      updates.API_SPACING_MS = String(Number(apiSpacingMs));
+    }
+    if (typeof targetSubjects === 'string') {
+      updates.TARGET_SUBJECTS = targetSubjects.trim();
+    }
     if (bitsEmail) updates.BITS_EMAIL = bitsEmail.trim();
     if (bitsPassword) updates.BITS_PASS = bitsPassword.trim();
     if (scalerEmail) updates.SCALER_EMAIL = scalerEmail.trim();
@@ -436,17 +468,32 @@ app.post('/api/settings', (req, res) => {
   }
 });
 
-// 5.1 Clear solver cache from UI without touching terminal
+// 5.1 Clear / Prune solver cache from UI without touching terminal
 app.post('/api/cache/clear', async (req, res) => {
   try {
     const { pruneCache } = await import('./scripts/prune_cache.js');
     const summary = pruneCache({ all: true });
     res.json({
       success: true,
-      message: `Cleared ${summary?.removed ?? 0} cached solution(s).`
+      summary,
+      message: `Cleared ${summary?.pruned ?? 0} cached solution(s) (${Math.round((summary?.bytesFreed ?? 0) / 1024)} KB freed).`
     });
   } catch (err) {
     res.status(500).json({ error: `Failed to clear cache: ${err.message}` });
+  }
+});
+
+app.post('/api/cache/prune', async (req, res) => {
+  try {
+    const { pruneCache } = await import('./scripts/prune_cache.js');
+    const summary = pruneCache({ all: false });
+    res.json({
+      success: true,
+      summary,
+      message: `Pruned ${summary?.pruned ?? 0} expired/corrupt entries out of ${summary?.scanned ?? 0} scanned.`
+    });
+  } catch (err) {
+    res.status(500).json({ error: `Failed to prune cache: ${err.message}` });
   }
 });
 

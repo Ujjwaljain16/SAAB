@@ -129,9 +129,6 @@
           <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Target Course:</label>
           <select id="courseFilter" class="select-custom">
             <option value="">All Pending Deadlines</option>
-            <option value="modern-databases">Modern Databases</option>
-            <option value="network-programming">Network Programming</option>
-            <option value="software-development-practices-bits">Software Development Practices</option>
           </select>
 
           <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Limit:</label>
@@ -519,6 +516,36 @@
             <label class="form-label">Scaler Password</label>
             <input type="password" id="inputScalerPass" class="form-input" placeholder="••••••••••••">
           </div>
+        </div>
+
+        <!-- Performance & Cache Controls -->
+        <div style="border-top: 1px solid var(--border-subtle); padding-top: 1rem; margin-top: 1rem;">
+          <div style="font-size: 0.9rem; font-weight: 600; color: #fff; margin-bottom: 0.75rem;">
+            ⚡ Runner Performance & Cache Maintenance
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+            <div class="form-group">
+              <label class="form-label">Parallel Workers (1–8)</label>
+              <input type="number" id="inputSolveConcurrency" min="1" max="8" class="form-input" placeholder="4">
+            </div>
+            <div class="form-group">
+              <label class="form-label">API Delay (ms)</label>
+              <input type="number" id="inputApiSpacing" min="0" step="100" class="form-input" placeholder="2200">
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Default Subject Filter (Optional)</label>
+            <input type="text" id="inputTargetSubjects" class="form-input" placeholder="Leave blank for all subjects (e.g. DSA, Data Engineering)">
+          </div>
+          <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
+            <button class="btn btn-secondary" id="btnPruneCacheModal" type="button" style="flex: 1;">
+              🩹 Prune Stale Cache
+            </button>
+            <button class="btn btn-danger" id="btnClearCacheModal" type="button" style="flex: 1;">
+              🧹 Clear All Cache
+            </button>
+          </div>
+          <div id="cacheFeedbackModal" style="display: none; padding: 0.55rem; border-radius: 6px; font-size: 0.78rem; margin-top: 0.65rem;"></div>
         </div>
 
         <button class="btn btn-primary" id="btnSaveSettings" type="button" style="width: 100%; margin-top: 1.25rem;">

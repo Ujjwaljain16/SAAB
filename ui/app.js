@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
             <div class="quiz-details">
               <span><strong>Assignment:</strong> ${quizLink}</span>
-              <span class="quiz-due">📊 Tracked attempts: ${c.totalQuizzesAttempted || 1} assessment(s)</span>
+              <span class="quiz-due">${c.pendingCount > 0 ? `⏳ Pending quizzes: ${c.pendingCount} remaining` : `📊 Tracked attempts: ${c.totalQuizzesAttempted || 0} assessment(s)`}</span>
             </div>
           </div>
           <div class="course-footer">
@@ -150,6 +150,9 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (slug.includes('database') || slug.includes('data')) {
           icon = '🗄️';
           iconColor = 'var(--accent-emerald)';
+        } else if (slug.includes('security') || slug.includes('info')) {
+          icon = '🛡️';
+          iconColor = 'var(--accent-amber)';
         }
 
         let displayVal = 'Pending';
@@ -567,6 +570,12 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnToggleGeminiKey = document.getElementById('btnToggleGeminiKey');
   const selectGeminiModel = document.getElementById('selectGeminiModel');
   const selectPreferredLanguage = document.getElementById('selectPreferredLanguage');
+  const inputSolveConcurrency = document.getElementById('inputSolveConcurrency');
+  const inputApiSpacing = document.getElementById('inputApiSpacing');
+  const inputTargetSubjects = document.getElementById('inputTargetSubjects');
+  const btnPruneCacheModal = document.getElementById('btnPruneCacheModal');
+  const btnClearCacheModal = document.getElementById('btnClearCacheModal');
+  const cacheFeedbackModal = document.getElementById('cacheFeedbackModal');
   const btnTestGeminiKey = document.getElementById('btnTestGeminiKey');
   const testKeyFeedback = document.getElementById('testKeyFeedback');
   const inputBitsEmail = document.getElementById('inputBitsEmail');
@@ -595,6 +604,19 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (scalerPreferredLang && s.preferredLanguage) {
         scalerPreferredLang.value = s.preferredLanguage;
+      }
+      if (inputSolveConcurrency && s.solveConcurrency) {
+        inputSolveConcurrency.value = s.solveConcurrency;
+      }
+      if (inputApiSpacing && s.apiSpacingMs !== undefined) {
+        inputApiSpacing.value = s.apiSpacingMs;
+      }
+      if (inputTargetSubjects) {
+        inputTargetSubjects.value = s.targetSubjects || '';
+      }
+      const scalerSubjectInput = document.getElementById('scalerSubjectInput');
+      if (scalerSubjectInput && s.targetSubjects && !scalerSubjectInput.value) {
+        scalerSubjectInput.value = s.targetSubjects;
       }
       if (inputBitsEmail && s.bitsEmail) {
         inputBitsEmail.value = s.bitsEmail;
@@ -691,6 +713,9 @@ document.addEventListener('DOMContentLoaded', () => {
           groqApiKey: inputGroqKey?.value?.trim() || undefined,
           geminiModel: selectGeminiModel?.value || undefined,
           preferredLanguage: selectPreferredLanguage?.value || undefined,
+          solveConcurrency: inputSolveConcurrency?.value || undefined,
+          apiSpacingMs: inputApiSpacing?.value || undefined,
+          targetSubjects: inputTargetSubjects?.value?.trim() ?? '',
           bitsEmail: inputBitsEmail?.value?.trim() || undefined,
           bitsPassword: inputBitsPass?.value || undefined,
           scalerEmail: inputScalerEmail?.value?.trim() || undefined,
@@ -718,6 +743,41 @@ document.addEventListener('DOMContentLoaded', () => {
       } finally {
         btnSaveSettings.disabled = false;
         btnSaveSettings.textContent = '💾 Save Configuration';
+      }
+    });
+  }
+
+  async function runCacheAction(endpoint, feedbackEl) {
+    try {
+      const res = await fetch(endpoint, { method: 'POST' });
+      const data = await res.json();
+      if (feedbackEl) {
+        feedbackEl.style.display = 'block';
+        feedbackEl.style.background = res.ok ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)';
+        feedbackEl.style.color = res.ok ? '#34d399' : '#f87171';
+        feedbackEl.style.border = `1px solid ${res.ok ? 'rgba(16, 185, 129, 0.3)' : 'rgba(244, 63, 94, 0.3)'}`;
+        feedbackEl.textContent = res.ok ? `✓ ${data.message}` : `⚠️ ${data.error || 'Operation failed'}`;
+      } else {
+        alert(res.ok ? `✓ ${data.message}` : `⚠️ ${data.error || 'Operation failed'}`);
+      }
+    } catch (err) {
+      if (feedbackEl) {
+        feedbackEl.style.display = 'block';
+        feedbackEl.style.color = '#f87171';
+        feedbackEl.textContent = `⚠️ ${err.message}`;
+      } else {
+        alert(`⚠️ ${err.message}`);
+      }
+    }
+  }
+
+  if (btnPruneCacheModal) {
+    btnPruneCacheModal.addEventListener('click', () => runCacheAction('/api/cache/prune', cacheFeedbackModal));
+  }
+  if (btnClearCacheModal) {
+    btnClearCacheModal.addEventListener('click', () => {
+      if (confirm('Clear ALL cached AI answers so SAAB solves fresh?')) {
+        runCacheAction('/api/cache/clear', cacheFeedbackModal);
       }
     });
   }
