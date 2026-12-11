@@ -342,7 +342,17 @@ export async function handleGoogleAuth(page, email, pass, maxMs, isDone = null) 
         continue;
       }
 
-      // 6. Diagnostic fallback if stuck > 12s on an unrecognized Google screen after password submit
+      // 6. Fail fast on Google 500 / server rejection (typical when Google blocks headless OAuth) instead of stalling 3 minutes
+      const googleError = await page.evaluate(() => {
+        const text = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+        return /\b500\.\s*that[’']?s an error\b|there was an error\.\s*please try again later/i.test(text) ? text.slice(0, 180) : '';
+      }).catch(() => '');
+      if (googleError) {
+        console.log(`[AUTH NOTICE] Google returned an error page ("${googleError}"). Aborting automated OAuth wait — sign in via visible browser ("npm run auth:bits" / "npm run auth").`);
+        return;
+      }
+
+      // 7. Diagnostic fallback if stuck > 12s on an unrecognized Google screen after password submit
       if (progress.passwordSubmittedAt && Date.now() - progress.passwordSubmittedAt > 12000) {
         const pageSnippet = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 180)).catch(() => '');
         if (pageSnippet) {

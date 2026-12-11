@@ -9,7 +9,7 @@ const DELAY = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * Checks if the browser session is authenticated on Coursera. If not, drives Google OAuth login.
  * @param {import('playwright').Page} page
  */
-export async function ensureCourseraLoggedIn(page) {
+export async function ensureCourseraLoggedIn(page, { allowInteractiveLogin = true } = {}) {
   const email = (process.env.BITS_EMAIL || process.env.COURSERA_EMAIL || '').trim();
   const pass = (process.env.BITS_PASS || process.env.COURSERA_PASS || '').trim();
 
@@ -20,6 +20,10 @@ export async function ensureCourseraLoggedIn(page) {
 
   if (isProfile || (onDegreeHome && hasCoursesHead)) {
     return;
+  }
+
+  if (!allowInteractiveLogin) {
+    throw new Error('Coursera session not signed in (headless sync cannot perform Google SSO — click "Login Coursera" or run "npm run auth:bits" first).');
   }
 
   console.log('\n============================================================');
@@ -115,14 +119,14 @@ export async function ensureCourseraLoggedIn(page) {
  * @param {string} degreeUrl
  * @returns {Promise<{ courses: Array<any>, deadlines: Array<any>, pending: Array<any>, completed: Array<any> }>}
  */
-export async function discoverDegreeDashboard(page, degreeUrl = BITS_URLS.DEGREE_HOME) {
+export async function discoverDegreeDashboard(page, degreeUrl = BITS_URLS.DEGREE_HOME, { allowInteractiveLogin = true } = {}) {
   console.log(`[BITS Crawler] Navigating to Degree Dashboard: ${degreeUrl}`);
   await page.goto(degreeUrl, { waitUntil: 'domcontentloaded', timeout: COURSERA_TIMEOUTS.PAGE_LOAD });
-  await page.waitForLoadState('networkidle').catch(() => {});
-  await DELAY(2500);
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+  await DELAY(1500);
 
   // Check login
-  await ensureCourseraLoggedIn(page);
+  await ensureCourseraLoggedIn(page, { allowInteractiveLogin });
 
   // Ensure "In Progress" tab is active if present
   const inProgressTab = page.locator(COURSERA_SEL.inProgressTab).first();

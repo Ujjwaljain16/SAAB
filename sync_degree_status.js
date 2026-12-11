@@ -66,7 +66,9 @@ export async function syncLiveDegreeStatus(options = {}) {
     });
 
     console.log(`[Degree Sync] Navigating to ${BITS_URLS.DEGREE_HOME}...`);
-    const dashboard = await discoverDegreeDashboard(page, BITS_URLS.DEGREE_HOME);
+    const dashboard = await discoverDegreeDashboard(page, BITS_URLS.DEGREE_HOME, {
+      allowInteractiveLogin: !headless
+    });
 
     const cacheFile = path.join(__dirname, 'curriculum-cache-bits.json');
     const result = {
