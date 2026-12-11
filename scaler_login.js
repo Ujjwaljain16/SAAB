@@ -206,6 +206,7 @@ function notifyOnce(progress, key, message) {
 export async function handleGoogleAuth(page, email, pass, maxMs, isDone = null) {
   const startTime = Date.now();
   let sawGoogle = false;
+  let lastLoggedPath = '';
   const sessionNotice = { printed: false };
   const progress = { passwordSubmits: 0, passwordSubmittedAt: 0, emailSubmits: 0, chooserClicks: 0, notices: new Set() };
 
@@ -218,6 +219,11 @@ export async function handleGoogleAuth(page, email, pass, maxMs, isDone = null) 
       break;
     }
     const url = page.url();
+    const redacted = redactUrl(url);
+    if (redacted !== lastLoggedPath) {
+      lastLoggedPath = redacted;
+      console.log(`  [auth nav] ${redacted}`);
+    }
     if (isGoogleUrl(url)) sawGoogle = true;
 
     if (isDone && (await isDone(url, page))) {
@@ -259,14 +265,21 @@ export async function handleGoogleAuth(page, email, pass, maxMs, isDone = null) 
           progress.passwordSubmittedAt = Date.now();
           console.log('Filling Google password...');
           await passInput.fill(pass).catch(() => {});
-          const passNextBtn = page.locator('#passwordNext, button:has-text("Next")').first();
-          if (await passNextBtn.isVisible().catch(() => false)) await passNextBtn.click().catch(() => {});
+          const passNextBtn = page.locator('#passwordNext button, #passwordNext, button:has-text("Next")').first();
+          if (await passNextBtn.isVisible().catch(() => false)) {
+            await passNextBtn.click().catch(() => {});
+          } else {
+            await passInput.press('Enter').catch(() => {});
+          }
           await DELAY(2500);
         } else {
           // Right after we submitted it, the page is just transitioning: only ask the human if it is still here after 10s (wrong password).
           const justSubmitted = progress.passwordSubmittedAt && Date.now() - progress.passwordSubmittedAt < 10000;
           if (!justSubmitted) {
-            notifyOnce(progress, 'password', '[AUTH NOTICE] Type your Google password in the browser window and press Next...');
+            const wrongPass = await page.evaluate(() => /wrong password|try again/i.test(document.body?.innerText || '')).catch(() => false);
+            notifyOnce(progress, 'password', wrongPass
+              ? '[AUTH NOTICE] Google rejected the password ("Wrong password"). Update BITS_PASS/SCALER_PASS or type it manually in Chrome...'
+              : '[AUTH NOTICE] Type your Google password in the browser window and press Next...');
           }
           await DELAY(1500);
         }
@@ -302,24 +315,39 @@ export async function handleGoogleAuth(page, email, pass, maxMs, isDone = null) 
         }
       }
 
-      // 4. Consent: never auto-grant OAuth permissions; a human reads and approves it.
-      const consentBtn = page.locator('#submit_approve_access, button:has-text("Allow"), button:has-text("Accept")').first();
+      // 4. Consent / Workspace "I understand" / Continue screen: never auto-grant OAuth permissions; notify the user clearly.
+      const consentBtn = page.locator('#submit_approve_access, button:has-text("Allow"), button:has-text("Accept"), button:has-text("Continue"), input[value="I understand"]').first();
       if (await consentBtn.isVisible({ timeout: 1000 }).catch(() => false)) {
-        console.log('[AUTH NOTICE] Google is asking for OAuth consent. Review it and click Allow yourself in the browser window...');
+        notifyOnce(progress, 'consent', '[AUTH NOTICE] Google is showing a Consent / Continue prompt in Chrome. Review and click Continue/Allow in the browser window...');
+        await DELAY(2500);
+        continue;
+      }
+
+      // 5. 2-step verification / passkey / captcha / "this browser is not secure": a human has to do it.
+      const challengeSummary = await page.evaluate(() => {
+        const text = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
+        const lower = text.toLowerCase();
+        if (
+          lower.includes('2-step verification') || lower.includes('check your phone') || lower.includes('google authenticator') ||
+          lower.includes('tap yes') || lower.includes('verify it') || lower.includes('not secure') || lower.includes('captcha') ||
+          lower.includes('passkey') || lower.includes('try another way') || lower.includes('enter code')
+        ) {
+          return text.slice(0, 180);
+        }
+        return '';
+      }).catch(() => '');
+      if (challengeSummary) {
+        notifyOnce(progress, 'human_challenge', `[AUTH NOTICE] Google verification required in Chrome window: "${challengeSummary}"`);
         await DELAY(3000);
         continue;
       }
 
-      // 5. 2-step verification / captcha / "this browser is not secure": a human has to do it.
-      const needsHuman = await page.evaluate(() => {
-        const text = (document.body?.innerText || '').toLowerCase();
-        return text.includes('2-step verification') || text.includes('check your phone') || text.includes('google authenticator') ||
-          text.includes('tap yes') || text.includes('verify it') || text.includes('not secure') || text.includes('captcha');
-      }).catch(() => false);
-      if (needsHuman) {
-        console.log('[AUTH NOTICE] Google needs you to finish a verification step in the browser window...');
-        await DELAY(5000);
-        continue;
+      // 6. Diagnostic fallback if stuck > 12s on an unrecognized Google screen after password submit
+      if (progress.passwordSubmittedAt && Date.now() - progress.passwordSubmittedAt > 12000) {
+        const pageSnippet = await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 180)).catch(() => '');
+        if (pageSnippet) {
+          notifyOnce(progress, `stuck:${redacted}`, `[AUTH NOTICE] Waiting in Chrome at ${redacted}: "${pageSnippet}"`);
+        }
       }
     }
 

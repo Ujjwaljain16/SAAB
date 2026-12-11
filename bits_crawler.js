@@ -68,6 +68,9 @@ export async function ensureCourseraLoggedIn(page) {
   let sawGoogleInPopup = false;
   await handleGoogleAuth(authTarget, email, pass, 180000, async (url, p) => {
     if (p.isClosed()) return true;
+    // Also detect if parent Coursera page finished login via postMessage while popup lingers on about:blank or intermediate callback
+    const parentLoggedIn = await page.locator(COURSERA_SEL.userProfile).first().isVisible().catch(() => false);
+    if (parentLoggedIn) return true;
     if (isGoogleUrl(url)) {
       sawGoogleInPopup = true;
       return false;
@@ -81,17 +84,17 @@ export async function ensureCourseraLoggedIn(page) {
 
   if (popup && !popup.isClosed()) {
     console.log('[BITS Auth] Waiting for OAuth popup to close...');
-    await popup.waitForEvent('close', { timeout: 15000 }).catch(() => {});
+    await popup.waitForEvent('close', { timeout: 8000 }).catch(() => {});
   }
 
-  // 4. Navigate and verify on Degree Dashboard
-  await page.waitForLoadState('networkidle').catch(() => {});
-  await DELAY(2000);
+  // 4. Navigate and verify on Degree Dashboard (bounded wait — Coursera telemetry prevents eternal networkidle)
+  await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+  await DELAY(1500);
 
   console.log('[BITS Auth] Verifying login on Degree Dashboard...');
   await page.goto(BITS_URLS.DEGREE_HOME, { waitUntil: 'domcontentloaded', timeout: COURSERA_TIMEOUTS.PAGE_LOAD });
-  await page.waitForLoadState('networkidle').catch(() => {});
-  await DELAY(2500);
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
+  await DELAY(1500);
 
   const verifiedProfile = await page.locator(COURSERA_SEL.userProfile).first().isVisible().catch(() => false);
   const finalUrl = page.url();
