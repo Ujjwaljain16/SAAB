@@ -19,6 +19,7 @@ export function createSseClient({
     'lifecycle',
     'telemetry',
     'log',
+    'trace_event',
     'react_step',
     'run_progress',
     'worker_update',

@@ -12,7 +12,9 @@ import {
   validateRunRequest,
   validateSettingsPayload,
   getCacheStats,
-  createLifecycleManager
+  createLifecycleManager,
+  createBoundedTraceBuffer,
+  WORKER_STATES
 } from './ui_server_utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -45,7 +47,7 @@ export function createUiServer(options = {}) {
   const LOG_BUFFER_MAX = 300;
   const eventRingBuffer = [];
   const logBuffer = [];
-  const reactStepsBuffer = [];
+  const traceBuffer = createBoundedTraceBuffer(100);
   let nextEventSeq = 1;
 
   const lifecycle = createLifecycleManager();
@@ -88,14 +90,12 @@ export function createUiServer(options = {}) {
     broadcastEvent('log', entry);
   }
 
-  function recordReactStep(step) {
-    const enriched = {
-      ...redactSecrets(step, envRef),
-      timestamp: Date.now()
-    };
-    reactStepsBuffer.push(enriched);
-    if (reactStepsBuffer.length > 50) reactStepsBuffer.shift();
-    broadcastEvent('react_step', enriched);
+  function recordTraceEvent(step) {
+    const sanitized = redactSecrets(step, envRef);
+    const saved = traceBuffer.push(sanitized);
+    if (!saved) return null;
+    broadcastEvent('trace_event', saved);
+    return saved;
   }
 
   function killProcessTree(proc) {
@@ -354,6 +354,7 @@ export function createUiServer(options = {}) {
     res.json({
       isRunning: lifecycle.isActive(),
       lifecycle: lifecycle.getSnapshot(),
+      traceSteps: traceBuffer.list(),
       lastEventSeq: nextEventSeq - 1,
       courses: enrolledCourses,
       deadlines: Array.isArray(liveCache?.deadlines) ? liveCache.deadlines : [],
@@ -607,13 +608,15 @@ export function createUiServer(options = {}) {
 
     lastChildTelemetry = null;
     logBuffer.length = 0;
-    reactStepsBuffer.length = 0;
+    traceBuffer.clear();
 
     lifecycle.markStarting();
     broadcastEvent('lifecycle', lifecycle.getSnapshot());
     broadcastEvent('run_start', { ...meta, args, runId: lifecycle.getSnapshot().runId });
 
-    const procEnv = { ...envRef, ...envOverrides };
+    // Declares single authoritative IPC trace channel at spawn time (zero stdout-vs-IPC races).
+    const ipcAuthoritative = envOverrides.SAAB_IPC_TRACE !== '0' && envRef.SAAB_IPC_TRACE !== '0';
+    const procEnv = { ...envRef, ...envOverrides, ...(ipcAuthoritative ? { SAAB_IPC_TRACE: '1' } : {}) };
 
     try {
       activeProcess = spawnFn(process.execPath, args, {
@@ -641,6 +644,16 @@ export function createUiServer(options = {}) {
       if (activeProcess === spawnedProc) {
         activeProcess = null;
       }
+      const terminalWorkerState = finalState === 'STOPPED'
+        ? WORKER_STATES.CANCELLED
+        : (finalState === 'COMPLETED' ? WORKER_STATES.COMPLETED : WORKER_STATES.FAILED);
+      const terminalReason = finalState === 'STOPPED'
+        ? 'Cancelled by operator'
+        : (finalState === 'COMPLETED' ? 'Run finished' : (extra.error || `Exited (${code ?? -1})`));
+      const swept = lifecycle.finalizeActiveWorkers(terminalWorkerState, terminalReason);
+      for (const w of swept) {
+        broadcastEvent('worker_update', w);
+      }
       broadcastEvent('lifecycle', lifecycle.getSnapshot());
       broadcastEvent('run_end', { code, state: finalState, ...extra });
     };
@@ -656,12 +669,15 @@ export function createUiServer(options = {}) {
       const text = chunk.toString();
       recordLog('stdout', text);
 
-      if (text.includes('ReAct Self-Correction') || text.includes('ReAct Retry Sweep') || text.includes('Global ReAct Sweep')) {
-        recordReactStep({ type: 'self_correct', line: text.trim() });
+      // Single authoritative source: skip stdout trace scraping when child emits structured IPC trace
+      if (ipcAuthoritative) return;
+
+      if (text.includes('ReAct Self-Correction') || text.includes('ReAct Retry Sweep')) {
+        recordTraceEvent({ stage: 'self_correct', detail: text.trim() });
       } else if (text.includes('VERIFIED KEY')) {
-        recordReactStep({ type: 'ground_truth', line: text.trim() });
+        recordTraceEvent({ stage: 'ground_truth', detail: text.trim() });
       } else if (text.includes('Pre-submission audit passed')) {
-        recordReactStep({ type: 'audit_pass', line: text.trim() });
+        recordTraceEvent({ stage: 'audit_pass', detail: text.trim() });
       }
     });
 
@@ -680,10 +696,12 @@ export function createUiServer(options = {}) {
         broadcastEvent('run_progress', safePayload);
         broadcastEvent('lifecycle', lifecycle.getSnapshot());
       } else if (msg.type === 'worker_update') {
-        lifecycle.updateWorker(safePayload);
-        broadcastEvent('worker_update', safePayload);
-      } else if (msg.type === 'react_event' && safePayload) {
-        recordReactStep(safePayload);
+        const resWorker = lifecycle.updateWorker(safePayload);
+        if (resWorker.accepted && resWorker.worker) {
+          broadcastEvent('worker_update', resWorker.worker);
+        }
+      } else if ((msg.type === 'trace_event' || msg.type === 'react_event') && safePayload) {
+        recordTraceEvent(safePayload);
       }
     });
 
@@ -748,7 +766,8 @@ export function createUiServer(options = {}) {
       time: new Date().toISOString(),
       latestSeq: nextEventSeq - 1,
       replayTruncated,
-      lifecycle: lifecycle.getSnapshot()
+      lifecycle: lifecycle.getSnapshot(),
+      traceSteps: traceBuffer.list()
     })}\n\n`);
 
     try {
@@ -765,8 +784,8 @@ export function createUiServer(options = {}) {
       for (const item of logBuffer) {
         res.write(`event: log\ndata: ${JSON.stringify(item)}\n\n`);
       }
-      for (const step of reactStepsBuffer) {
-        res.write(`event: react_step\ndata: ${JSON.stringify(step)}\n\n`);
+      for (const step of traceBuffer.list()) {
+        res.write(`event: trace_event\ndata: ${JSON.stringify(step)}\n\n`);
       }
     }
 

@@ -7,7 +7,13 @@ import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { createUiServer } from '../ui_server.js';
-import { redactSecrets, validateRunRequest, LIFECYCLE_STATES } from '../ui_server_utils.js';
+import {
+  redactSecrets,
+  validateRunRequest,
+  LIFECYCLE_STATES,
+  WORKER_STATES,
+  createBoundedTraceBuffer
+} from '../ui_server_utils.js';
 
 function makeTempWorkspace() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saab-ui-test-'));
@@ -334,3 +340,100 @@ test('GET /api/cache/stats reports count and byte size without mutating, and cle
   assert.equal(clearRes.json.stats.count, 0);
   assert.equal(fs.existsSync(cacheFile), false);
 });
+
+test('worker_update rejects duplicate/out-of-order seq & malformed payloads, sweeps active workers on crash/stop, and enforces single authoritative IPC trace', async (t) => {
+  // Bounded trace buffer check
+  const buf = createBoundedTraceBuffer(3);
+  assert.ok(buf.push({ eventKey: 'k1', stage: 'lifecycle', detail: 'one' }));
+  assert.equal(buf.push({ eventKey: 'k1', stage: 'lifecycle', detail: 'dup k1' }), null);
+  buf.push({ eventKey: 'k2', stage: 'self_correct', detail: 'two' });
+  buf.push({ eventKey: 'k3', stage: 'audit_pass', detail: 'three' });
+  buf.push({ eventKey: 'k4', stage: 'completed', detail: 'four' });
+  assert.equal(buf.list().length, 3);
+  assert.equal(buf.list()[0].detail, 'two');
+
+  const tempDir = makeTempWorkspace();
+  let childProc = null;
+  const env = { GEMINI_API_KEY: 'AIzaSecretInWorkerLog99999999' };
+
+  const srv = createUiServer({
+    rootDir: tempDir,
+    env,
+    skipAnswerWarmup: true,
+    answerStore: { entries: [], loadDirectory: async () => {}, loadFile: async () => {} },
+    spawnFn: (cmd) => {
+      if (cmd === 'taskkill') return makeFakeChild(99999);
+      childProc = makeFakeChild(65432);
+      return childProc;
+    }
+  });
+
+  const started = await srv.start(0);
+  t.after(async () => {
+    await srv.stop();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${started.port}`;
+
+  // Collect live SSE events from client connection
+  const sseChunks = [];
+  const sseReq = http.get(`${baseUrl}/api/stream`, (res) => {
+    res.on('data', (c) => sseChunks.push(c.toString()));
+  });
+  sseReq.on('error', () => {});
+  t.after(() => sseReq.destroy());
+
+  await requestJson(baseUrl, '/api/run', { method: 'POST', body: { platform: 'scaler', mode: 'dry-run' } });
+  childProc.emit('spawn');
+
+  // Stdout arrives BEFORE IPC — must NOT emit duplicate trace_event when SAAB_IPC_TRACE=1
+  childProc.stdout.write('  [Worker 0] ReAct Self-Correction on Q1: Attempt 1 failed\n');
+  await new Promise((r) => setTimeout(r, 25));
+
+  // Malformed worker updates must be safely ignored
+  childProc.emit('message', { type: 'worker_update', payload: { workerId: 0, state: 'invented_bad_state', seq: 1 } });
+  childProc.emit('message', { type: 'worker_update', payload: null });
+
+  // Valid worker updates with seq 1 -> duplicate seq 1 (rejected) -> stale seq 0 (rejected) -> seq 2 (accepted)
+  childProc.emit('message', { type: 'worker_update', payload: { workerId: 0, state: 'solving', title: 'Q1', seq: 1, language: 'mysql' } });
+  childProc.emit('message', { type: 'worker_update', payload: { workerId: 0, state: 'failed', title: 'DUP', seq: 1 } });
+  childProc.emit('message', { type: 'worker_update', payload: { workerId: 0, state: 'idle', title: 'STALE', seq: 0 } });
+  childProc.emit('message', { type: 'worker_update', payload: { workerId: 1, state: 'waiting_mutex', title: 'Q2 Lab', seq: 1 } });
+
+  // Duplicate trace_event with secret
+  childProc.emit('message', {
+    type: 'trace_event',
+    payload: { eventKey: 'ev_1', workerId: 0, stage: 'self_correct', title: 'Q1', detail: 'Retry with AIzaSecretInWorkerLog99999999' }
+  });
+  childProc.emit('message', {
+    type: 'trace_event',
+    payload: { eventKey: 'ev_1', workerId: 0, stage: 'self_correct', title: 'Q1', detail: 'Duplicate IPC frame' }
+  });
+
+  await new Promise((r) => setTimeout(r, 40));
+
+  let statusRes = await requestJson(baseUrl, '/api/status');
+  assert.equal(statusRes.json.lifecycle.workers['0'].state, WORKER_STATES.SOLVING);
+  assert.equal(statusRes.json.lifecycle.workers['0'].title, 'Q1');
+  assert.equal(statusRes.json.lifecycle.workers['1'].state, WORKER_STATES.WAITING_MUTEX);
+  assert.equal(statusRes.json.traceSteps.length, 1, 'Expected single authoritative IPC trace entry (zero stdout/duplicate)');
+  assert.ok(!JSON.stringify(statusRes.json.traceSteps).includes('AIzaSecretInWorkerLog99999999'));
+
+  // Unexpected non-zero child crash must sweep ALL non-terminal workers to failed
+  childProc.emit('close', 137);
+  await new Promise((r) => setTimeout(r, 30));
+  statusRes = await requestJson(baseUrl, '/api/status');
+  assert.equal(statusRes.json.lifecycle.state, LIFECYCLE_STATES.FAILED);
+  assert.equal(statusRes.json.lifecycle.workers['0'].state, WORKER_STATES.FAILED);
+  assert.equal(statusRes.json.lifecycle.workers['1'].state, WORKER_STATES.FAILED);
+
+  // SSE stream must emit only the authoritative IPC trace_event (not a stdout trace_event), with zero secret leaks
+  const allSse = sseChunks.join('');
+  const traceFrames = allSse.split('\n\n').filter((f) => f.includes('event: trace_event'));
+  assert.equal(traceFrames.length, 1, `Expected exactly 1 SSE trace_event frame, got ${traceFrames.length}`);
+  assert.ok(!allSse.includes('Duplicate IPC frame'));
+  assert.ok(!traceFrames[0].includes('Attempt 1 failed'));
+  assert.ok(!allSse.includes('AIzaSecretInWorkerLog99999999'));
+});
+

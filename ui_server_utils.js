@@ -13,6 +13,43 @@ export const LIFECYCLE_STATES = Object.freeze({
   STARTUP_ERROR: 'STARTUP_ERROR'
 });
 
+export const WORKER_STATES = Object.freeze({
+  IDLE: 'idle',
+  NAVIGATING: 'navigating',
+  DETECTING: 'detecting',
+  WAITING_MUTEX: 'waiting_mutex',
+  SOLVING: 'solving',
+  SUBMITTING: 'submitting',
+  RETRYING: 'retrying',
+  RECOVERING: 'recovering',
+  COMPLETED: 'completed',
+  CANCELLED: 'cancelled',
+  FAILED: 'failed',
+  ERROR: 'error'
+});
+
+const VALID_WORKER_STATES = new Set(Object.values(WORKER_STATES));
+const TERMINAL_WORKER_STATES = new Set([
+  WORKER_STATES.IDLE,
+  WORKER_STATES.COMPLETED,
+  WORKER_STATES.CANCELLED,
+  WORKER_STATES.FAILED,
+  WORKER_STATES.ERROR
+]);
+
+export const TRACE_STAGES = Object.freeze({
+  SELF_CORRECT: 'self_correct',
+  GROUND_TRUTH: 'ground_truth',
+  AUDIT_PASS: 'audit_pass',
+  SWEEP_START: 'sweep_start',
+  RECOVERY: 'recovery',
+  LIFECYCLE: 'lifecycle',
+  WAITING: 'waiting',
+  COMPLETED: 'completed',
+  ERROR: 'error'
+});
+const VALID_TRACE_STAGES = new Set(Object.values(TRACE_STAGES));
+
 const ACTIVE_STATES = new Set([
   LIFECYCLE_STATES.PREFLIGHT,
   LIFECYCLE_STATES.STARTING,
@@ -369,6 +406,97 @@ export function getCacheStats(cacheDir, maxAgeDays = 30) {
 }
 
 /**
+ * Validates and normalizes incoming worker telemetry payloads.
+ * Returns null for malformed events instead of corrupting lifecycle state.
+ */
+export function sanitizeWorkerPayload(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  if (payload.workerId === undefined || payload.workerId === null || payload.workerId === '') return null;
+  const workerId = String(payload.workerId).trim().slice(0, 24);
+  const rawState = typeof payload.state === 'string' ? payload.state.trim().toLowerCase() : '';
+  if (!VALID_WORKER_STATES.has(rawState)) return null;
+
+  const capStr = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const toNonNegInt = (v) => (Number.isInteger(v) && v >= 0 ? v : undefined);
+
+  return {
+    workerId,
+    state: rawState,
+    runId: capStr(payload.runId, 64) || undefined,
+    seq: toNonNegInt(payload.seq),
+    pass: Number.isInteger(payload.pass) && payload.pass >= 1 ? payload.pass : undefined,
+    title: capStr(payload.title, 140),
+    problemType: capStr(payload.problemType, 24),
+    language: capStr(payload.language, 24),
+    attempt: toNonNegInt(payload.attempt),
+    maxAttempts: toNonNegInt(payload.maxAttempts),
+    detail: capStr(payload.detail, 200),
+    durationMs: toNonNegInt(payload.durationMs)
+  };
+}
+
+/**
+ * Bounded execution-trace buffer with O(1) bounded eventKey deduplication.
+ */
+export function createBoundedTraceBuffer(maxEntries = 100) {
+  const entries = [];
+  const seenKeys = new Set();
+  const keyQueue = [];
+  const maxKeys = maxEntries * 3;
+
+  return {
+    push(rawStep) {
+      if (!rawStep || typeof rawStep !== 'object') return null;
+      const stage = typeof rawStep.stage === 'string' && VALID_TRACE_STAGES.has(rawStep.stage)
+        ? rawStep.stage
+        : (typeof rawStep.type === 'string' && VALID_TRACE_STAGES.has(rawStep.type) ? rawStep.type : 'lifecycle');
+
+      const eventKey = typeof rawStep.eventKey === 'string' ? rawStep.eventKey.trim().slice(0, 160) : '';
+      if (eventKey && seenKeys.has(eventKey)) {
+        return null;
+      }
+
+      const capStr = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+      const normalized = {
+        eventKey: eventKey || undefined,
+        workerId: rawStep.workerId !== undefined && rawStep.workerId !== null ? String(rawStep.workerId).slice(0, 24) : undefined,
+        stage,
+        type: stage,
+        title: capStr(rawStep.title, 140),
+        language: capStr(rawStep.language, 24),
+        attempt: Number.isInteger(rawStep.attempt) && rawStep.attempt >= 0 ? rawStep.attempt : undefined,
+        maxAttempts: Number.isInteger(rawStep.maxAttempts) && rawStep.maxAttempts >= 0 ? rawStep.maxAttempts : undefined,
+        detail: capStr(rawStep.detail || rawStep.line || '', 240),
+        timestamp: Number.isFinite(rawStep.timestamp) ? rawStep.timestamp : Date.now()
+      };
+
+      if (eventKey) {
+        seenKeys.add(eventKey);
+        keyQueue.push(eventKey);
+        if (keyQueue.length > maxKeys) {
+          const evictedKey = keyQueue.shift();
+          seenKeys.delete(evictedKey);
+        }
+      }
+
+      entries.push(normalized);
+      if (entries.length > maxEntries) {
+        entries.shift();
+      }
+      return normalized;
+    },
+    clear() {
+      entries.length = 0;
+      seenKeys.clear();
+      keyQueue.length = 0;
+    },
+    list() {
+      return entries.slice();
+    }
+  };
+}
+
+/**
  * Authoritative server-side run lifecycle manager preventing duplicate launches,
  * tracking startup failures, and separating user-initiated stops from normal exits.
  */
@@ -471,12 +599,64 @@ export function createLifecycleManager() {
       }
     },
     updateWorker(payload) {
-      if (payload && payload.workerId !== undefined) {
-        snapshot.workers[String(payload.workerId)] = {
-          ...payload,
-          updatedAt: Date.now()
-        };
+      const sanitized = sanitizeWorkerPayload(payload);
+      if (!sanitized) return { accepted: false, worker: null };
+
+      if (sanitized.runId && snapshot.runId && sanitized.runId !== snapshot.runId) {
+        return { accepted: false, worker: null };
       }
+
+      const key = sanitized.workerId;
+      const existing = snapshot.workers[key];
+      if (existing && typeof sanitized.seq === 'number' && typeof existing.seq === 'number') {
+        if (sanitized.seq <= existing.seq) {
+          return { accepted: false, worker: existing };
+        }
+      }
+
+      const now = Date.now();
+      const unchangedPhase = existing &&
+        existing.state === sanitized.state &&
+        existing.title === sanitized.title &&
+        existing.attempt === sanitized.attempt;
+
+      const stateChangedAt = unchangedPhase ? existing.stateChangedAt : now;
+      const computedDuration = TERMINAL_WORKER_STATES.has(sanitized.state)
+        ? (sanitized.durationMs ?? (existing?.stateChangedAt ? Math.max(0, now - existing.stateChangedAt) : 0))
+        : undefined;
+
+      const record = {
+        ...sanitized,
+        stateChangedAt,
+        lastActivityAt: now,
+        durationMs: computedDuration,
+        updatedAt: now
+      };
+      snapshot.workers[key] = record;
+      return { accepted: true, worker: record };
+    },
+    finalizeActiveWorkers(terminalState = WORKER_STATES.CANCELLED, detail = 'Run terminated') {
+      if (!VALID_WORKER_STATES.has(terminalState)) return [];
+      const now = Date.now();
+      const updated = [];
+      for (const [key, w] of Object.entries(snapshot.workers)) {
+        if (!TERMINAL_WORKER_STATES.has(w.state)) {
+          const next = {
+            ...w,
+            state: terminalState,
+            detail,
+            durationMs: w.stateChangedAt ? Math.max(0, now - w.stateChangedAt) : 0,
+            lastActivityAt: now,
+            updatedAt: now
+          };
+          snapshot.workers[key] = next;
+          updated.push(next);
+        }
+      }
+      return updated;
+    },
+    resetWorkers() {
+      snapshot.workers = {};
     }
   };
 }

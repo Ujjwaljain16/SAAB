@@ -126,6 +126,9 @@ export function createAppStore() {
           workers: data.lifecycle.workers || {}
         };
       }
+      if (Array.isArray(data.traceSteps)) {
+        state.reactSteps = data.traceSteps.slice(-100).reverse();
+      }
       if (typeof data.lastEventSeq === 'number') {
         state.lastEventSeq = Math.max(state.lastEventSeq, data.lastEventSeq);
       }
@@ -155,9 +158,18 @@ export function createAppStore() {
       state.selectedRunDetail = run || null;
       notify('runDetail');
     },
+    setTraceSteps(steps) {
+      if (!Array.isArray(steps)) return;
+      state.reactSteps = steps.slice(-100).reverse();
+      notify('react');
+    },
     pushReactStep(step) {
+      if (!step || typeof step !== 'object') return;
+      if (step.eventKey && state.reactSteps.some((s) => s.eventKey === step.eventKey)) {
+        return;
+      }
       state.reactSteps.unshift(step);
-      if (state.reactSteps.length > 50) state.reactSteps.length = 50;
+      if (state.reactSteps.length > 100) state.reactSteps.length = 100;
       notify('react');
     }
   };

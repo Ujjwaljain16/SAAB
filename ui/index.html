@@ -322,7 +322,7 @@
               <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="logs" aria-selected="true">Terminal Logs</button>
               <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="workers" aria-selected="false">Workers</button>
               <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="viewport" aria-selected="false">Live Viewport</button>
-              <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="react" aria-selected="false">ReAct Trace</button>
+              <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="react" aria-selected="false">Execution Trace</button>
             </div>
             <div class="monitor-dock__actions">
               <button type="button" class="btn btn--sm btn--ghost hide-mobile" id="btnToggleDockPosition">Dock Right</button>
@@ -338,7 +338,8 @@
             </div>
 
             <div class="dock-pane" data-dock-pane="workers" id="dockPaneWorkers" hidden style="padding:12px;">
-              <div id="workersGrid" class="grid-stats"></div>
+              <div id="workersSummaryBar" style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; font-size:12px; color:var(--text-muted);"></div>
+              <div id="workersGrid" class="workers-grid"></div>
             </div>
 
             <div class="dock-pane" data-dock-pane="viewport" id="dockPaneViewport" hidden>

@@ -52,6 +52,11 @@ async function sendNotification(message) {
  * @returns {Promise<{ status: 'pass' | 'fail' | 'dry-run' | 'skipped', reason?: string, details?: any }>}
  */
 export async function processCourseraAssessment(page, assignmentUrl, options = { dryRun: false }) {
+  const emit = typeof options?.onEvent === 'function'
+    ? (type, payload) => {
+        try { options.onEvent(type, payload); } catch {}
+      }
+    : () => {};
   console.log(`\n============================================================`);
   console.log(`[BITS Handler] Processing Assignment: ${assignmentUrl}`);
   console.log(`[BITS Handler] Mode: ${options.dryRun ? 'DRY-RUN (Preview Only)' : 'SUBMIT (Live Solving)'}`);
@@ -570,6 +575,13 @@ export async function processCourseraAssessment(page, assignmentUrl, options = {
       chosenIndices = keyMatch.selectedIndices;
       reasoning = keyMatch.reasoning;
       console.log(`    ⭐ [VERIFIED KEY] Match from "${keyMatch.source}": ${chosenIndices.map(i => `${String.fromCharCode(65 + i)}: "${q.options[i]?.text}"`).join(' | ')}`);
+      emit('trace_event', {
+        eventKey: `bits:${assignmentUrl}:q${q.index}:key`,
+        workerId: 'bits-0',
+        stage: 'ground_truth',
+        title: `Q${q.index}`,
+        detail: `Matched study notes key from ${keyMatch.source}`
+      });
     } else {
       // Tier 2 & 3: Multi-Provider AI Solver (Gemini -> Groq -> Grok)
       for (let solveAttempt = 1; solveAttempt <= 3; solveAttempt++) {
@@ -644,6 +656,13 @@ export async function processCourseraAssessment(page, assignmentUrl, options = {
         // Reflect & Self-Correct: If DOM does not match shouldBeChecked, enforce via Playwright native CDP locator
         if (actualChecked !== null && actualChecked !== shouldBeChecked) {
           console.log(`    🔁 ReAct Self-Correction on Q${q.index} opt${opt.index} (expected: ${shouldBeChecked}, actual: ${actualChecked})...`);
+          emit('trace_event', {
+            eventKey: `bits:${assignmentUrl}:q${q.index}:opt${opt.index}:react`,
+            workerId: 'bits-0',
+            stage: 'self_correct',
+            title: `Q${q.index} Option ${opt.index + 1}`,
+            detail: `Enforced checkbox DOM state (${shouldBeChecked})`
+          });
           let loc = null;
           if (opt.inputId) loc = page.locator(`id=${opt.inputId}`).first();
           else if (opt.name && opt.value) loc = page.locator(`input[name="${opt.name}"][value="${opt.value}"]`).first();
@@ -789,6 +808,13 @@ export async function processCourseraAssessment(page, assignmentUrl, options = {
 
   if (audit.total > 0) {
     console.log(`[BITS Handler] ✓ Pre-submission audit passed! All ${audit.total} questions are answered in DOM.`);
+    emit('trace_event', {
+      eventKey: `bits:${assignmentUrl}:audit_pass`,
+      workerId: 'bits-0',
+      stage: 'audit_pass',
+      title: 'Pre-submission DOM Audit',
+      detail: `Verified all ${audit.total} question(s) answered`
+    });
   }
 
   // 8. Dry-run preview vs Live Submission

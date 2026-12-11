@@ -66,7 +66,9 @@ const dockPanes = Array.from(document.querySelectorAll('[data-dock-pane]'));
 const liveCanvasImg = document.getElementById('liveCanvasImg');
 const canvasLastUpdated = document.getElementById('canvasLastUpdated');
 const btnRefreshCanvas = document.getElementById('btnRefreshCanvas');
+const workersSummaryBar = document.getElementById('workersSummaryBar');
 const workersGrid = document.getElementById('workersGrid');
+const dockPaneWorkers = document.getElementById('dockPaneWorkers');
 const reactEventFeed = document.getElementById('reactEventFeed');
 
 const logViewer = createLogViewer(document.getElementById('terminalOutput'), { maxEntries: 300 });
@@ -238,6 +240,108 @@ const palette = initCommandPalette({
 
 document.getElementById('btnCommandPalette')?.addEventListener('click', () => palette.open());
 
+function classifyWorkerPresentation(w, runActive) {
+  const st = (w.state || 'idle').toLowerCase();
+  const now = Date.now();
+  const changedAt = w.stateChangedAt || w.updatedAt || now;
+  const lastActivity = w.lastActivityAt || w.updatedAt || changedAt;
+  const elapsedSec = Math.max(0, Math.round((now - changedAt) / 1000));
+  const silentSec = Math.max(0, Math.round((now - lastActivity) / 1000));
+
+  if (st === 'failed' || st === 'error') {
+    return { label: 'Failed', dotColor: 'var(--status-err-text)', meta: w.detail || 'Execution failed' };
+  }
+  if (st === 'cancelled') {
+    return { label: 'Cancelled', dotColor: 'var(--status-warn-text)', meta: 'Cancelled' };
+  }
+  if (st === 'completed') {
+    const durStr = typeof w.durationMs === 'number' ? `Completed in ${(w.durationMs / 1000).toFixed(1)}s` : 'Completed';
+    return { label: 'Completed', dotColor: 'var(--status-ok-text)', meta: durStr };
+  }
+  if (st === 'idle') {
+    return { label: 'Idle', dotColor: 'var(--text-muted)', meta: w.detail || 'Available' };
+  }
+  if (st === 'waiting_mutex') {
+    return { label: 'Waiting', dotColor: 'var(--status-warn-text)', meta: `Resource lock · ${elapsedSec}s` };
+  }
+  if (st === 'recovering') {
+    return { label: 'Recovering', dotColor: 'var(--status-warn-text)', meta: `Recovering · ${elapsedSec}s` };
+  }
+  if (st === 'retrying') {
+    const att = w.attempt && w.maxAttempts ? ` (${w.attempt}/${w.maxAttempts})` : '';
+    return { label: `Retrying${att}`, dotColor: 'var(--status-info-text)', meta: `Slow/Retry · ${elapsedSec}s` };
+  }
+
+  const stateTitle = st === 'navigating'
+    ? 'Navigating'
+    : (st === 'detecting' ? 'Inspecting' : (st === 'submitting' ? 'Submitting' : 'Processing'));
+
+  if (runActive && silentSec > 60) {
+    return { label: stateTitle, dotColor: 'var(--status-err-text)', meta: `Unresponsive · ${silentSec}s` };
+  }
+  if (elapsedSec > 25) {
+    return { label: stateTitle, dotColor: 'var(--status-warn-text)', meta: `Slow · ${elapsedSec}s` };
+  }
+  const langTag = w.language ? `${w.language.toUpperCase()} · ` : '';
+  return { label: stateTitle, dotColor: 'var(--status-ok-text)', meta: `${langTag}Active · ${elapsedSec}s` };
+}
+
+function renderWorkersGrid(state) {
+  if (!workersGrid) return;
+  const workers = Object.values(state.lifecycle?.workers || {}).sort((a, b) =>
+    String(a.workerId).localeCompare(String(b.workerId), undefined, { numeric: true })
+  );
+  const runActive = ['PREFLIGHT', 'STARTING', 'RUNNING', 'STOPPING'].includes(state.lifecycle?.state);
+
+  if (workersSummaryBar) {
+    workersSummaryBar.textContent = workers.length > 0
+      ? `${workers.length} worker(s) · ${runActive ? `${state.lifecycle?.mode || 'run'} active` : state.lifecycle?.state || 'IDLE'}`
+      : 'Run Idle';
+  }
+
+  workersGrid.innerHTML = '';
+  if (workers.length === 0) {
+    workersGrid.appendChild(createEmptyState({
+      title: 'Workers Idle',
+      description: 'Compact worker status cards appear here while a Scaler or BITS run is active.'
+    }));
+    return;
+  }
+
+  workers.forEach((w) => {
+    const view = classifyWorkerPresentation(w, runActive);
+    const card = document.createElement('div');
+    card.className = 'worker-card';
+
+    const top = document.createElement('div');
+    top.className = 'worker-card__top';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'worker-card__name';
+    nameEl.textContent = String(w.workerId).startsWith('bits') ? String(w.workerId).toUpperCase() : `Worker ${w.workerId}`;
+
+    const stateEl = document.createElement('span');
+    stateEl.className = 'worker-card__state';
+    stateEl.style.color = view.dotColor;
+    const dot = document.createElement('span');
+    dot.textContent = '●';
+    const stText = document.createElement('span');
+    stText.textContent = view.label;
+    stateEl.append(dot, stText);
+    top.append(nameEl, stateEl);
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'worker-card__title';
+    titleEl.textContent = w.title || 'No active task';
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'worker-card__meta';
+    metaEl.textContent = view.meta;
+
+    card.append(top, titleEl, metaEl);
+    workersGrid.appendChild(card);
+  });
+}
+
 // Global Store Render Subscribers (surgical updates, zero full-page rebuild on 3s telemetry ticks)
 function renderHeaderAndMonitor(state, topic) {
   if (topic === 'sse' || topic === 'init') {
@@ -275,28 +379,7 @@ function renderHeaderAndMonitor(state, topic) {
     if (navNotesCountBadge) navNotesCountBadge.textContent = String(state.answers?.length || state.status.answerFilesCount || 0);
     if (navRunsCountBadge) navRunsCountBadge.textContent = String(state.runs?.length || 0);
 
-    // Workers panel
-    if (workersGrid) {
-      const workers = Object.values(state.lifecycle?.workers || {});
-      workersGrid.innerHTML = '';
-      if (workers.length === 0) {
-        workersGrid.appendChild(createEmptyState({
-          title: 'Workers Idle',
-          description: 'Worker pool status cards appear here while a Scaler or BITS run is active.'
-        }));
-      } else {
-        workers.forEach((w) => {
-          const card = document.createElement('div');
-          card.className = 'stat-card';
-          card.innerHTML = `
-            <span class="stat-card__label">Worker ${w.workerId} · ${w.state || 'active'}</span>
-            <span class="mono" style="font-size:12px; color:var(--text-primary);"></span>
-          `;
-          card.querySelector('.mono').textContent = w.title || 'Waiting for task...';
-          workersGrid.appendChild(card);
-        });
-      }
-    }
+    renderWorkersGrid(state);
   }
 
   if (topic === 'telemetry' || topic === 'init') {
@@ -311,30 +394,52 @@ function renderHeaderAndMonitor(state, topic) {
     }
   }
 
-  if (topic === 'react' || topic === 'init') {
+  if (topic === 'react' || topic === 'status' || topic === 'init') {
     if (reactEventFeed) {
       reactEventFeed.innerHTML = '';
       if (state.reactSteps.length === 0) {
         reactEventFeed.appendChild(createEmptyState({
-          title: 'No ReAct Steps Recorded',
-          description: 'Self-correction retries, key hits, and pre-submission audits trace here live.'
+          title: 'No Execution Trace Events',
+          description: 'Worker transitions, retry adaptations, key hits, and pre-submission audits trace here live.'
         }));
       } else {
+        const list = document.createElement('div');
+        list.className = 'trace-list';
         state.reactSteps.forEach((step) => {
-          const card = document.createElement('div');
-          card.className = 'panel';
-          card.style.padding = '8px 12px';
-          const badgeTone = step.type === 'ground_truth' || step.type === 'audit_pass' ? 'badge--ok' : 'badge--info';
-          card.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <span class="badge ${badgeTone}">${(step.type || 'react').toUpperCase()}</span>
-              <span class="mono" style="font-size:11px; color:var(--text-muted);">${new Date(step.timestamp || Date.now()).toLocaleTimeString()}</span>
-            </div>
-            <div class="mono" style="font-size:12px; color:var(--text-secondary); margin-top:6px;"></div>
-          `;
-          card.querySelector('.mono:last-child').textContent = step.line || step.detail || '';
-          reactEventFeed.appendChild(card);
+          const row = document.createElement('div');
+          row.className = 'trace-row';
+
+          const st = step.stage || step.type || 'lifecycle';
+          const dotColor = (st === 'ground_truth' || st === 'audit_pass' || st === 'completed')
+            ? 'var(--status-ok-text)'
+            : (st === 'error' ? 'var(--status-err-text)'
+              : (st === 'recovery' || st === 'waiting' ? 'var(--status-warn-text)' : 'var(--status-info-text)'));
+
+          const timeEl = document.createElement('span');
+          timeEl.className = 'trace-row__time';
+          timeEl.textContent = new Date(step.timestamp || Date.now()).toTimeString().slice(0, 8);
+
+          const workerEl = document.createElement('span');
+          workerEl.className = 'trace-row__worker';
+          workerEl.textContent = step.workerId !== undefined
+            ? (String(step.workerId).startsWith('bits') ? 'BITS' : `W${step.workerId}`)
+            : 'SYS';
+
+          const dotEl = document.createElement('span');
+          dotEl.className = 'trace-row__dot';
+          dotEl.style.background = dotColor;
+
+          const textEl = document.createElement('span');
+          textEl.className = 'trace-row__text';
+          const titlePart = step.title ? `${step.title} — ` : '';
+          const msgPart = step.detail || step.line || st;
+          textEl.textContent = `${titlePart}${msgPart}`;
+          textEl.title = `${titlePart}${msgPart}`;
+
+          row.append(timeEl, workerEl, dotEl, textEl);
+          list.appendChild(row);
         });
+        reactEventFeed.appendChild(list);
       }
     }
   }
@@ -367,15 +472,16 @@ const sseClient = createSseClient({
     refreshCacheStats();
   },
   onEvent: (type, data) => {
-    if (type === 'connected' && data.lifecycle) {
-      store.setLifecycle(data.lifecycle);
+    if (type === 'connected') {
+      if (data.lifecycle) store.setLifecycle(data.lifecycle);
+      if (Array.isArray(data.traceSteps)) store.setTraceSteps(data.traceSteps);
     } else if (type === 'lifecycle') {
       store.setLifecycle(data);
     } else if (type === 'log') {
       logViewer.appendChunk(data);
     } else if (type === 'telemetry') {
       store.setTelemetry(data);
-    } else if (type === 'react_step') {
+    } else if (type === 'trace_event' || type === 'react_step') {
       store.pushReactStep(data);
     } else if (type === 'run_progress') {
       store.setLifecycle({ progress: data });
@@ -451,6 +557,15 @@ window.addEventListener('keydown', (e) => {
   sseClient.connect();
 })();
 
+const workersTickTimer = setInterval(() => {
+  const s = store.getState();
+  const isRunActive = ['PREFLIGHT', 'STARTING', 'RUNNING', 'STOPPING'].includes(s.lifecycle?.state);
+  if (isRunActive && dock.getState().open && dockPaneWorkers && !dockPaneWorkers.hidden) {
+    renderWorkersGrid(s);
+  }
+}, 1000);
+
 window.addEventListener('beforeunload', () => {
+  clearInterval(workersTickTimer);
   sseClient.close();
 });

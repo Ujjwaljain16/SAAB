@@ -372,6 +372,22 @@ async function run() {
     emitProgressSnapshot('running');
 
     const lockedClasses = new Set();
+    const permanentlySkippedUrls = new Set();
+    const retryEligibleClasses = new Set();
+    const workerSeqMap = new Map();
+
+    function reportWorker(workerId, state, extra = {}) {
+      const key = String(workerId);
+      const nextSeq = (workerSeqMap.get(key) || 0) + 1;
+      workerSeqMap.set(key, nextSeq);
+      emitRunnerEvent('worker_update', {
+        runId: metrics.runId,
+        workerId,
+        state,
+        seq: nextSeq,
+        ...extra
+      });
+    }
 
     async function processClass({ classUrl, pending, subject }, passNum = 1) {
       if (globalHaltRun || lockedClasses.has(classUrl)) return;
@@ -459,8 +475,11 @@ async function run() {
 
       console.log(`Found ${problems.length} assignment problem(s). Initiating Page Pool workers...`);
 
-      // Filter unsolved
-      let pendingProblems = problems.filter((p) => !runState.completedProblems.has(canonicalProblemUrl(p.solveUrl)));
+      // Filter unsolved & cross-pass permanently skipped URLs
+      let pendingProblems = problems.filter((p) => {
+        const canon = canonicalProblemUrl(p.solveUrl);
+        return !runState.completedProblems.has(canon) && !permanentlySkippedUrls.has(canon);
+      });
 
       if (pendingProblems.length === 0) {
         console.log('All extracted problems in this class are already completed from checkpoint.');
@@ -488,7 +507,8 @@ async function run() {
       }
 
       let problemQueueIndex = 0;
-      let classAllPassed = true;
+      let scopeOrExhaustedSkipped = false;
+      let transientFailureOccurred = false;
       let classIsLocked = false;
       // Labs / IDE problems need the single shared container slot and take 30-40s each. A worker that finds the slot busy defers
       // the problem instead of sitting idle, keeps doing other problems, and comes back to it when the slot is free.
@@ -501,6 +521,11 @@ async function run() {
       async function runWorker(initialPage, workerId) {
         let page = initialPage;
         let pageRecoveries = 0;
+        let emittedIdleWait = false;
+        let workerFatalErr = null;
+        reportWorker(workerId, 'idle', { pass: passNum, detail: 'Worker ready' });
+
+        try {
         while (!globalHaltRun && !classIsLocked) {
           if (allProvidersExhausted()) {
             globalHaltRun = true;
@@ -520,10 +545,16 @@ async function run() {
             problem = deferredLabs.shift();
             tookDeferred = true;
             labsReserved += 1;
+            emittedIdleWait = false;
           } else if (problemQueueIndex < pendingProblems.length) {
             problem = pendingProblems[problemQueueIndex++];
+            emittedIdleWait = false;
           } else if (deferredLabs.length > 0 || inFlight > 0) {
             // Nothing free to do right now, but another worker may still defer a lab or be about to finish one: wait, don't leave early.
+            if (!emittedIdleWait) {
+              emittedIdleWait = true;
+              reportWorker(workerId, 'idle', { pass: passNum, detail: 'Waiting for deferred slot' });
+            }
             await DELAY(500);
             continue;
           } else {
@@ -534,7 +565,8 @@ async function run() {
           try {
 
           const solveUrl = problem.solveUrl.startsWith('http') ? problem.solveUrl : `https://www.scaler.com${problem.solveUrl}`;
-          if (runState.completedProblems.has(solveUrl)) {
+          const canonicalSolveUrl = canonicalProblemUrl(solveUrl);
+          if (runState.completedProblems.has(canonicalSolveUrl) || runState.completedProblems.has(solveUrl)) {
             console.log(`  [Worker ${workerId}] Checkpoint hit: ${problem.title}`);
             log.push({ title: problem.title, result: 'skipped' });
             metrics.problemsSkipped += 1;
@@ -550,6 +582,7 @@ async function run() {
 
           console.log(`\n  [Worker ${workerId}] Navigating to: ${problem.title}`);
           metrics.problemsRead += 1;
+          reportWorker(workerId, 'navigating', { pass: passNum, title: problem.title });
 
           await safeGoto(page, normalizeScalerUrl(solveUrl));
           await ensureLoggedIn(page, ctx, `worker ${workerId} problem page`);
@@ -565,11 +598,13 @@ async function run() {
           if (await solvedGuard(page, { wait: true })) {
             console.log(`  [Worker ${workerId}] Already solved on Scaler: ${problem.title}`);
             log.push({ title: problem.title, result: 'skipped' });
+            metrics.problemsSkipped += 1;
             markProblemComplete(runState, solveUrl);
             continue;
           }
 
           const targetLanguage = resolveTargetLanguage(subject);
+          reportWorker(workerId, 'detecting', { pass: passNum, title: problem.title });
           let type = await detectProblemType(page);
 
           if (type === 'locked' || (await isProblemLocked(page))) {
@@ -610,7 +645,7 @@ async function run() {
             console.log(`  [Worker ${workerId}] ✗ Could not recognise the problem type; skipping (no AI calls made): ${problem.title}`);
             await snapshotPage(page, 'unrecognized-problem-type', problem.title);
             metrics.problemsFailed += 1;
-            classAllPassed = false;
+            transientFailureOccurred = true;
             log.push({ title: problem.title, result: 'fail' });
             continue;
           }
@@ -621,17 +656,21 @@ async function run() {
 
           if (ONLY_MCQ && type !== 'mcq') {
             console.log(`  [Worker ${workerId}] ⏭️ Skipping non-MCQ problem (--only-mcq active): ${problem.title}`);
-            skippedInPass.add(canonicalProblemUrl(solveUrl));
+            skippedInPass.add(canonicalSolveUrl);
+            permanentlySkippedUrls.add(canonicalSolveUrl);
+            scopeOrExhaustedSkipped = true;
+            metrics.problemsSkipped += 1;
             log.push({ title: problem.title, result: 'skipped' });
-            classAllPassed = false;
             continue;
           }
 
           if (ONLY_LABS && type !== 'lab' && type !== 'vscode') {
             console.log(`  [Worker ${workerId}] ⏭️ Skipping non-lab problem (--only-labs active): ${problem.title}`);
-            skippedInPass.add(canonicalProblemUrl(solveUrl));
+            skippedInPass.add(canonicalSolveUrl);
+            permanentlySkippedUrls.add(canonicalSolveUrl);
+            scopeOrExhaustedSkipped = true;
+            metrics.problemsSkipped += 1;
             log.push({ title: problem.title, result: 'skipped' });
-            classAllPassed = false;
             continue;
           }
 
@@ -640,9 +679,11 @@ async function run() {
           if (type === 'lab') {
             if (SKIP_LABS || ONLY_MCQ) {
               console.log(`  [Worker ${workerId}] ⏭️ Skipping terminal lab (${SKIP_LABS ? '--skip-labs' : '--only-mcq'} active): ${problem.title}`);
-              skippedInPass.add(canonicalProblemUrl(solveUrl));
+              skippedInPass.add(canonicalSolveUrl);
+              permanentlySkippedUrls.add(canonicalSolveUrl);
+              scopeOrExhaustedSkipped = true;
+              metrics.problemsSkipped += 1;
               log.push({ title: problem.title, result: 'skipped' });
-              classAllPassed = false;
               continue;
             }
 
@@ -652,13 +693,18 @@ async function run() {
               console.log(`  [Worker ${workerId}] Lab/IDE slot is busy; moving on and coming back to: ${problem.title}`);
               continue;
             }
+            if (workspaceMutex.isLocked()) {
+              reportWorker(workerId, 'waiting_mutex', { pass: passNum, title: problem.title, problemType: 'lab', detail: 'Waiting for container slot' });
+            }
             const release = await workspaceMutex.acquire();
             try {
+              reportWorker(workerId, 'solving', { pass: passNum, title: problem.title, problemType: 'lab' });
               console.log(`  [Worker ${workerId}] Executing Maxwell container lab: ${problem.title}...`);
               // Waiting for the shared lab slot can take minutes: re-check before touching a container.
               if (await solvedGuard(page)) {
                 console.log(`  [Worker ${workerId}] Already solved (found while waiting for the lab slot): ${problem.title}`);
                 log.push({ title: problem.title, result: 'skipped' });
+                metrics.problemsSkipped += 1;
                 markProblemComplete(runState, solveUrl);
                 continue;
               }
@@ -691,7 +737,7 @@ async function run() {
                 markProblemComplete(runState, solveUrl);
               } else {
                 metrics.problemsFailed += 1;
-                classAllPassed = false;
+                transientFailureOccurred = true;
                 console.log(`  [Worker ${workerId}] ✗ Lab ${labResult.verdict}: ${problem.title}`);
                 await snapshotPage(page, 'lab-fail', `${problem.title} :: ${labResult.verdict}`);
               }
@@ -704,8 +750,11 @@ async function run() {
           if (type === 'vscode') {
             if (SKIP_LABS || ONLY_MCQ) {
               console.log(`  [Worker ${workerId}] ⏭️ Skipping VS Code IDE problem (${SKIP_LABS ? '--skip-labs' : '--only-mcq'} active): ${problem.title}`);
+              skippedInPass.add(canonicalSolveUrl);
+              permanentlySkippedUrls.add(canonicalSolveUrl);
+              scopeOrExhaustedSkipped = true;
+              metrics.problemsSkipped += 1;
               log.push({ title: problem.title, result: 'skipped' });
-              classAllPassed = false;
               continue;
             }
 
@@ -722,12 +771,17 @@ async function run() {
               console.log(`  [Worker ${workerId}] Lab/IDE slot is busy; moving on and coming back to: ${problem.title}`);
               continue;
             }
+            if (workspaceMutex.isLocked()) {
+              reportWorker(workerId, 'waiting_mutex', { pass: passNum, title: problem.title, problemType: 'vscode', detail: 'Waiting for IDE slot' });
+            }
             const release = await workspaceMutex.acquire();
             try {
+              reportWorker(workerId, 'solving', { pass: passNum, title: problem.title, problemType: 'vscode' });
               console.log(`  [Worker ${workerId}] Solving VS Code IDE problem: ${problem.title}...`);
               if (await solvedGuard(page)) {
                 console.log(`  [Worker ${workerId}] Already solved (found while waiting for the IDE slot): ${problem.title}`);
                 log.push({ title: problem.title, result: 'skipped' });
+                metrics.problemsSkipped += 1;
                 markProblemComplete(runState, solveUrl);
                 continue;
               }
@@ -746,7 +800,7 @@ async function run() {
               if (Object.keys(workspaceFiles).length === 0) {
                 console.log(`  [Worker ${workerId}] ✗ Could not extract VS Code workspace files.`);
                 metrics.problemsFailed += 1;
-                classAllPassed = false;
+                transientFailureOccurred = true;
                 log.push({ title: problem.title, result: 'fail' });
                 continue;
               }
@@ -755,7 +809,7 @@ async function run() {
               if (!wsResult?.fileMap || Object.keys(wsResult.fileMap).length === 0) {
                 console.log(`  [Worker ${workerId}] ✗ AI returned empty fileMap for: ${problem.title}`);
                 metrics.problemsFailed += 1;
-                classAllPassed = false;
+                transientFailureOccurred = true;
                 log.push({ title: problem.title, result: 'fail' });
                 continue;
               }
@@ -763,10 +817,12 @@ async function run() {
               if (await solvedGuard(page)) {
                 console.log(`  [Worker ${workerId}] Became solved while the AI was working; not submitting: ${problem.title}`);
                 log.push({ title: problem.title, result: 'skipped' });
+                metrics.problemsSkipped += 1;
                 markProblemComplete(runState, solveUrl);
                 continue;
               }
               await injectWorkspaceContext(page, wsResult.fileMap);
+              reportWorker(workerId, 'submitting', { pass: passNum, title: problem.title, problemType: 'vscode' });
               metrics.submitAttempts += 1;
 
               // Click Run/Submit if available
@@ -788,14 +844,14 @@ async function run() {
                   log.push({ title: problem.title, result: 'pass' });
                 } else {
                   metrics.problemsFailed += 1;
-                  classAllPassed = false;
+                  transientFailureOccurred = true;
                   console.log(`  [Worker ${workerId}] ✗ VS Code IDE Failed: ${problem.title}`);
                   log.push({ title: problem.title, result: 'fail' });
                 }
               } else {
                 console.log(`  [Worker ${workerId}] ✗ No submit button found for VS Code problem.`);
                 metrics.problemsFailed += 1;
-                classAllPassed = false;
+                transientFailureOccurred = true;
                 log.push({ title: problem.title, result: 'fail' });
               }
             } finally {
@@ -807,8 +863,11 @@ async function run() {
           if (type === 'mcq') {
             if (ONLY_LABS) {
               console.log(`  [Worker ${workerId}] ⏭️ Skipping MCQ (--only-labs active): ${problem.title}`);
+              skippedInPass.add(canonicalSolveUrl);
+              permanentlySkippedUrls.add(canonicalSolveUrl);
+              scopeOrExhaustedSkipped = true;
+              metrics.problemsSkipped += 1;
               log.push({ title: problem.title, result: 'skipped' });
-              classAllPassed = false;
               continue;
             }
             // Up to MAX_MCQ_TRIES tries per question (default 3). Each wrong answer is remembered and excluded from the next try; after
@@ -822,6 +881,7 @@ async function run() {
                 if (await solvedGuard(page, { wait: true })) {
                   console.log(`  [Worker ${workerId}] Already solved; stopping retries: ${problem.title}`);
                   log.push({ title: problem.title, result: 'skipped' });
+                  metrics.problemsSkipped += 1;
                   markProblemComplete(runState, solveUrl);
                   break;
                 }
@@ -831,22 +891,34 @@ async function run() {
               const triedWrong = getWrongMCQOptions(makeMCQCacheKey(problemContent));
               if (triedWrong.length >= MAX_MCQ_TRIES) {
                 console.log(`  [Worker ${workerId}] Already tried ${triedWrong.length} wrong answers (limit ${MAX_MCQ_TRIES}); leaving it: ${problem.title}`);
-                skippedInPass.add(canonicalProblemUrl(solveUrl));
+                skippedInPass.add(canonicalSolveUrl);
+                permanentlySkippedUrls.add(canonicalSolveUrl);
+                scopeOrExhaustedSkipped = true;
+                metrics.problemsSkipped += 1;
                 log.push({ title: problem.title, result: 'skipped' });
-                classAllPassed = false;
                 break;
               }
 
               if (problemContent.attemptsLeft === 0) {
                 console.log(`  [Worker ${workerId}] No attempts left on this question; nothing to do (no AI call made): ${problem.title}`);
-                skippedInPass.add(canonicalProblemUrl(solveUrl));
+                skippedInPass.add(canonicalSolveUrl);
+                permanentlySkippedUrls.add(canonicalSolveUrl);
+                scopeOrExhaustedSkipped = true;
+                metrics.problemsSkipped += 1;
                 log.push({ title: problem.title, result: 'skipped' });
-                classAllPassed = false;
                 break;
               }
 
               const attemptsNote = problemContent.attemptsLeft == null ? '' : `, ${problemContent.attemptsLeft} attempt(s) left on page`;
               console.log(`  [Worker ${workerId}] Solving MCQ (try ${mcqTry}/${MAX_MCQ_TRIES}${attemptsNote}): ${problem.title}`);
+              reportWorker(workerId, 'solving', {
+                pass: passNum,
+                title: problem.title,
+                problemType: 'mcq',
+                attempt: mcqTry,
+                maxAttempts: MAX_MCQ_TRIES
+              });
+              metrics.solveAttempts += 1;
               const mcqResult = await solveMCQ(problemContent);
 
               if (mcqResult.failed) {
@@ -855,9 +927,18 @@ async function run() {
                   globalHaltReason = 'All AI providers are out of daily quota. Add GROQ_API_KEY (free) or more GEMINI_API_KEYS, or resume tomorrow - progress is checkpointed.';
                 }
                 metrics.problemsFailed += 1;
-                classAllPassed = false;
+                transientFailureOccurred = true;
                 log.push({ title: problem.title, result: 'fail' });
                 console.log(`  [Worker ${workerId}] ✗ MCQ not answered (no valid AI answer, nothing submitted): ${problem.title}`);
+                emitRunnerEvent('trace_event', {
+                  eventKey: `p${passNum}:w${workerId}:${canonicalSolveUrl}:mcq_fail:${mcqTry}`,
+                  workerId,
+                  stage: 'error',
+                  title: problem.title,
+                  attempt: mcqTry,
+                  maxAttempts: MAX_MCQ_TRIES,
+                  detail: 'No valid AI answer (nothing submitted)'
+                });
                 break;
               }
 
@@ -872,10 +953,18 @@ async function run() {
               if (await solvedGuard(page)) {
                 console.log(`  [Worker ${workerId}] Became solved while the AI was working; not submitting: ${problem.title}`);
                 log.push({ title: problem.title, result: 'skipped' });
+                metrics.problemsSkipped += 1;
                 markProblemComplete(runState, solveUrl);
                 break;
               }
 
+              reportWorker(workerId, 'submitting', {
+                pass: passNum,
+                title: problem.title,
+                problemType: 'mcq',
+                attempt: mcqTry,
+                maxAttempts: MAX_MCQ_TRIES
+              });
               metrics.submitAttempts += 1;
               const mcqInjectResult = await injectMCQAnswer(page, mcqResult.bestOptionIndex);
 
@@ -892,9 +981,11 @@ async function run() {
               console.log(`  [Worker ${workerId}] ✗ MCQ ${mcqInjectResult.verdict} (try ${mcqTry}/${MAX_MCQ_TRIES}): ${problem.title}`);
 
               if (mcqInjectResult.exhausted) {
-                skippedInPass.add(canonicalProblemUrl(solveUrl));
+                skippedInPass.add(canonicalSolveUrl);
+                permanentlySkippedUrls.add(canonicalSolveUrl);
+                scopeOrExhaustedSkipped = true;
+                metrics.problemsSkipped += 1;
                 log.push({ title: problem.title, result: 'skipped' });
-                classAllPassed = false;
                 mcqFinished = true;
                 break;
               }
@@ -903,12 +994,29 @@ async function run() {
               if (confirmedWrong) {
                 recordWrongMCQOption(mcqResult.cacheKey, mcqResult.bestOptionIndex);
                 console.log(`  [Worker ${workerId}] 🔁 ReAct Self-Correction on ${problem.title}: Option ${String.fromCharCode(65 + mcqResult.bestOptionIndex)} was wrong (${mcqInjectResult.verdict}). Excluding from retry ${mcqTry + 1}/${MAX_MCQ_TRIES}...`);
+                reportWorker(workerId, 'retrying', {
+                  pass: passNum,
+                  title: problem.title,
+                  problemType: 'mcq',
+                  attempt: mcqTry + 1,
+                  maxAttempts: MAX_MCQ_TRIES,
+                  detail: `Excluding Option ${String.fromCharCode(65 + mcqResult.bestOptionIndex)}`
+                });
+                emitRunnerEvent('trace_event', {
+                  eventKey: `p${passNum}:w${workerId}:${canonicalSolveUrl}:mcq_retry:${mcqTry}`,
+                  workerId,
+                  stage: 'self_correct',
+                  title: problem.title,
+                  attempt: mcqTry + 1,
+                  maxAttempts: MAX_MCQ_TRIES,
+                  detail: `Option ${String.fromCharCode(65 + mcqResult.bestOptionIndex)} wrong (${mcqInjectResult.verdict})`
+                });
               }
 
               // Only a confirmed wrong answer earns another try; a timeout / unknown verdict must not keep clicking blindly.
               if (!confirmedWrong || mcqTry === MAX_MCQ_TRIES) {
                 metrics.problemsFailed += 1;
-                classAllPassed = false;
+                transientFailureOccurred = true;
                 log.push({ title: problem.title, result: 'fail' });
                 await snapshotPage(page, 'mcq-fail', `${problem.title} :: ${mcqInjectResult.verdict}`);
                 mcqFinished = true;
@@ -953,6 +1061,14 @@ async function run() {
 
             metrics.solveAttempts += 1;
             console.log(`  [Worker ${workerId}] Solving coding [${selectedLanguageLabel || codingLanguage}] (attempt ${attempt}): ${problem.title}`);
+            reportWorker(workerId, attempt > 1 ? 'retrying' : 'solving', {
+              pass: passNum,
+              title: problem.title,
+              problemType: 'coding',
+              language: codingLanguage,
+              attempt,
+              maxAttempts: MAX_CODING_ATTEMPTS
+            });
 
             const solveResult = await solve(
               `${problemContent.title}\n\n${problemContent.body}`,
@@ -973,7 +1089,7 @@ async function run() {
               if (solveResult?.type === 'rate_limit') {
                 const waitSec = Number(solveResult.retryAfterSeconds || 5);
                 if (solveResult.fatal) {
-                  classAllPassed = false;
+                  transientFailureOccurred = true;
                   globalHaltRun = true;
                   globalHaltReason = `Provider quota exhausted. ${solveResult.message || ''}`;
                   console.log(`  [Worker ${workerId}] Quota exhausted. Halting run.`);
@@ -1005,6 +1121,14 @@ async function run() {
               break;
             }
 
+            reportWorker(workerId, 'submitting', {
+              pass: passNum,
+              title: problem.title,
+              problemType: 'coding',
+              language: codingLanguage,
+              attempt,
+              maxAttempts: MAX_CODING_ATTEMPTS
+            });
             metrics.submitAttempts += 1;
             const submitResult = await injectAndSubmit(page, code);
             result = submitResult.status;
@@ -1019,6 +1143,16 @@ async function run() {
             evictSolution(solveResult.cacheKey);
             failureFeedback = submitResult.feedback || submitResult.verdict || 'Submission failed.';
             console.log(`  [Worker ${workerId}] 🔁 ReAct Self-Correction on ${problem.title}: Attempt ${attempt} failed: ${failureFeedback.slice(0, 160)}... Reflecting on failure & adapting code for attempt ${attempt + 1}/${MAX_CODING_ATTEMPTS}...`);
+            emitRunnerEvent('trace_event', {
+              eventKey: `p${passNum}:w${workerId}:${canonicalSolveUrl}:coding_retry:${attempt}`,
+              workerId,
+              stage: 'self_correct',
+              title: problem.title,
+              language: codingLanguage,
+              attempt: attempt + 1,
+              maxAttempts: MAX_CODING_ATTEMPTS,
+              detail: failureFeedback.slice(0, 140)
+            });
             await DELAY(500);
           }
 
@@ -1032,7 +1166,7 @@ async function run() {
 
           if (!['pass', 'dry-run'].includes(result)) {
             metrics.problemsFailed += 1;
-            classAllPassed = false;
+            transientFailureOccurred = true;
             await snapshotPage(page, 'coding-fail', `${problem.title} :: ${failureFeedback.slice(0, 300)}`);
           }
 
@@ -1052,7 +1186,7 @@ async function run() {
               console.warn(`  [Worker ${workerId}] Page closed while on "${problem.title}"; re-queued once.`);
             } else {
               metrics.problemsFailed += 1;
-              classAllPassed = false;
+              transientFailureOccurred = true;
               log.push({ title: problem?.title || 'unknown', result: 'fail' });
               console.error(`  [Worker ${workerId}] ✗ Unexpected error on "${problem?.title}": ${err.message}`);
               await snapshotPage(page, 'worker-error', `${problem?.title} :: ${err.message}`);
@@ -1061,10 +1195,20 @@ async function run() {
             if (pageDied) {
               if (pageRecoveries >= 2) {
                 console.error(`  [Worker ${workerId}] Its page keeps closing. Stopping this worker.`);
+                workerFatalErr = new Error('Worker page closed repeatedly');
+                reportWorker(workerId, 'error', { pass: passNum, title: problem?.title || '', detail: workerFatalErr.message });
                 break;
               }
               pageRecoveries += 1;
               metrics.pageRecoveries += 1;
+              reportWorker(workerId, 'recovering', { pass: passNum, title: problem?.title || '', detail: `Opening fresh page (${pageRecoveries}/2)` });
+              emitRunnerEvent('trace_event', {
+                eventKey: `p${passNum}:w${workerId}:recover:${pageRecoveries}:${Date.now()}`,
+                workerId,
+                stage: 'recovery',
+                title: problem?.title || 'Browser Worker',
+                detail: `Recovered crashed browser page (${pageRecoveries}/2)`
+              });
               try {
                 page = await ctx.newPage();
                 page.on('crash', () => console.warn(`  [Worker ${workerId}] Page crash detected.`));
@@ -1072,12 +1216,26 @@ async function run() {
                 console.log(`  [Worker ${workerId}] Opened a fresh page (recovery ${pageRecoveries}/2).`);
               } catch (openErr) {
                 console.error(`  [Worker ${workerId}] Cannot open a new page (${openErr.message}). Stopping this worker.`);
+                workerFatalErr = openErr;
+                reportWorker(workerId, 'error', { pass: passNum, detail: openErr.message });
                 break;
               }
             }
           } finally {
             inFlight -= 1;
             if (tookDeferred) labsReserved -= 1;
+          }
+        }
+        } catch (unexpectedWorkerErr) {
+          workerFatalErr = unexpectedWorkerErr;
+          reportWorker(workerId, 'error', { pass: passNum, detail: unexpectedWorkerErr?.message || 'Worker loop failed' });
+        } finally {
+          if (!workerFatalErr) {
+            const terminalState = globalHaltRun ? 'cancelled' : 'completed';
+            reportWorker(workerId, terminalState, {
+              pass: passNum,
+              detail: globalHaltRun ? (globalHaltReason || 'Cancelled') : 'Class queue finished'
+            });
           }
         }
       }
@@ -1089,7 +1247,7 @@ async function run() {
       // ReAct Multi-Pass Retry Sweep within this class (excludes problems intentionally skipped by scope/attempts)
       const getRemainingUnsolved = () => problems.filter((p) => {
         const canonical = canonicalProblemUrl(p.solveUrl);
-        return !runState.completedProblems.has(canonical) && !skippedInPass.has(canonical);
+        return !runState.completedProblems.has(canonical) && !skippedInPass.has(canonical) && !permanentlySkippedUrls.has(canonical);
       });
 
       let remainingUnsolved = getRemainingUnsolved();
@@ -1098,9 +1256,16 @@ async function run() {
         console.log(`🔁 [ReAct Retry Sweep] Pass 1 finished. ${remainingUnsolved.length} problem(s) remain unsolved in this class.`);
         console.log(`Starting self-correcting retry sweep: ${remainingUnsolved.map(p => p.title).join(', ')}`);
         console.log(`============================================================\n`);
+        emitRunnerEvent('trace_event', {
+          eventKey: `sweep:class:${classUrl}:${passNum}`,
+          stage: 'sweep_start',
+          title: `Class Retry Sweep (Pass ${passNum})`,
+          detail: `${remainingUnsolved.length} problem(s): ${remainingUnsolved.map((p) => p.title).join(', ').slice(0, 140)}`
+        });
 
         pendingProblems = remainingUnsolved;
         problemQueueIndex = 0;
+        transientFailureOccurred = false;
         deferredLabs.length = 0;
         requeuedProblems.clear();
 
@@ -1122,12 +1287,17 @@ async function run() {
       const remainingAfterSweep = getRemainingUnsolved();
       const curriculumFullyDone = remainingAfterSweep.length === 0;
 
-      if (!DRY_RUN && curriculumFullyDone && classAllPassed && !globalHaltRun && !classIsLocked) {
+      if (!DRY_RUN && curriculumFullyDone && !scopeOrExhaustedSkipped && !transientFailureOccurred && !globalHaltRun && !classIsLocked) {
         console.log(`✓ All problems passed for class: ${classUrl}. Marking class complete!`);
         markClassComplete(runState, classUrl);
+        retryEligibleClasses.delete(classUrl);
+      } else if (!DRY_RUN && (!curriculumFullyDone || transientFailureOccurred) && !globalHaltRun && !classIsLocked) {
+        retryEligibleClasses.add(classUrl);
+        console.log(`Class ${classUrl} has ${remainingAfterSweep.length} retry-eligible problem(s) remaining.`);
       } else if (DRY_RUN) {
         console.log(`↺ Dry-run preview completed for class: ${classUrl}`);
       } else {
+        retryEligibleClasses.delete(classUrl);
         console.log(`Class ${classUrl} has ${remainingAfterSweep.length} unsolved problem(s) remaining.`);
       }
     } catch (classErr) {
@@ -1142,9 +1312,9 @@ async function run() {
     await processClass(item, 1);
   }
 
-  // Global Multi-Pass ReAct Sweep across remaining incomplete classes
+  // Global Multi-Pass ReAct Sweep across classes with actual unsolved/retry-eligible problems (skips scope-only classes)
   const classesForGlobalSweep = filteredQueue.filter(
-    (c) => !runState.completedClasses.has(c.classUrl) && !lockedClasses.has(c.classUrl)
+    (c) => retryEligibleClasses.has(c.classUrl) && !runState.completedClasses.has(c.classUrl) && !lockedClasses.has(c.classUrl)
   );
 
   if (classesForGlobalSweep.length > 0 && !globalHaltRun && !DRY_RUN && !allProvidersExhausted()) {
@@ -1152,6 +1322,12 @@ async function run() {
     console.log(`🔁 [Global ReAct Sweep] Initial class queue completed.`);
     console.log(`${classesForGlobalSweep.length} class(es) still have pending problems. Starting final global retry sweep...`);
     console.log(`============================================================\n`);
+    emitRunnerEvent('trace_event', {
+      eventKey: `sweep:global:${metrics.runId}`,
+      stage: 'sweep_start',
+      title: 'Global Retry Sweep',
+      detail: `${classesForGlobalSweep.length} class(es) with retry-eligible problems`
+    });
 
     for (const item of classesForGlobalSweep) {
       if (globalHaltRun || allProvidersExhausted()) break;

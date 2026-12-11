@@ -140,6 +140,17 @@ export async function runBits(options = {}) {
     failed: 0
   };
   let telemetryTimer = null;
+  let bitsWorkerSeq = 0;
+  const reportBitsWorker = (state, extra = {}) => {
+    bitsWorkerSeq += 1;
+    emitRunnerEvent('worker_update', {
+      runId: metrics.runId,
+      workerId: 'bits-0',
+      state,
+      seq: bitsWorkerSeq,
+      ...extra
+    });
+  };
   const emitBitsProgress = (phase = 'running', totalItems = 0) => {
     emitRunnerEvent('run_progress', {
       runId: metrics.runId,
@@ -155,6 +166,7 @@ export async function runBits(options = {}) {
   if (typeof process.send === 'function') {
     emitRunnerEvent('telemetry', getProviderTelemetry());
     emitBitsProgress('running', 0);
+    reportBitsWorker('idle', { detail: 'BITS browser initialized' });
     telemetryTimer = setInterval(() => {
       emitRunnerEvent('telemetry', getProviderTelemetry());
       emitBitsProgress('running', metrics.assignmentsSeen);
@@ -162,6 +174,7 @@ export async function runBits(options = {}) {
     telemetryTimer.unref?.();
   }
 
+  let runFatalError = null;
   try {
     // 1. Direct Assignment Mode
     if (ASSIGNMENT_ARG) {
@@ -212,7 +225,8 @@ export async function runBits(options = {}) {
         console.log(`   URL:    ${assignment.url}`);
 
         try {
-          const res = await processCourseraAssessment(page, assignment.url, { dryRun: DRY_RUN, answerStore });
+          reportBitsWorker('solving', { title: assignment.title, problemType: 'coursera', pass: 1 });
+          const res = await processCourseraAssessment(page, assignment.url, { dryRun: DRY_RUN, answerStore, onEvent: emitRunnerEvent });
           runLog.push({ title: assignment.title, course: assignment.course, url: assignment.url, ...res });
 
           if (res.status === 'pass') metrics.solved++;
@@ -287,7 +301,8 @@ export async function runBits(options = {}) {
 
           console.log(`\n▶ [BITS Module Item] Starting: "${item.title}"`);
           try {
-            const res = await processCourseraAssessment(page, item.url, { dryRun: DRY_RUN });
+            reportBitsWorker('solving', { title: item.title, problemType: 'coursera', pass: 1 });
+            const res = await processCourseraAssessment(page, item.url, { dryRun: DRY_RUN, onEvent: emitRunnerEvent });
             runLog.push({ title: item.title, course: course.name, url: item.url, ...res });
 
             if (res.status === 'pass') metrics.solved++;
@@ -309,8 +324,17 @@ export async function runBits(options = {}) {
         }
       }
     }
+  } catch (err) {
+    runFatalError = err;
+    reportBitsWorker('error', { detail: err?.message || 'BITS run failed' });
+    throw err;
   } finally {
     if (telemetryTimer) clearInterval(telemetryTimer);
+    if (!runFatalError) {
+      reportBitsWorker(globalHaltRun ? 'cancelled' : 'completed', {
+        detail: globalHaltRun ? (globalHaltReason || 'Cancelled') : 'BITS run finished'
+      });
+    }
     emitRunnerEvent('telemetry', getProviderTelemetry());
     emitBitsProgress(globalHaltRun ? 'stopped' : 'completed', metrics.assignmentsSeen);
     const elapsedSec = Math.round((Date.now() - metrics.startedAt) / 1000);

@@ -79,6 +79,8 @@ test('SAAB V2 Operations Console: Shell, Views, Keyboard A11y, Dock Resize, and 
     API_SPACING_MS: '2200'
   };
 
+  let activeMockChild = null;
+
   const srv = createUiServer({
     rootDir: tempRoot,
     uiDir: REPO_UI_DIR,
@@ -91,12 +93,13 @@ test('SAAB V2 Operations Console: Shell, Views, Keyboard A11y, Dock Resize, and 
       loadFile: async () => {}
     },
     telemetryFn: () => ({ gemini: { rpm: 3, limit: 15 }, groq: { circuitOpen: false } }),
-    spawnFn: () => {
+    spawnFn: (cmd) => {
       const p = new EventEmitter();
-      p.pid = 77777;
+      p.pid = cmd === 'taskkill' ? 99999 : 77777;
       p.stdout = new PassThrough();
       p.stderr = new PassThrough();
       p.kill = () => {};
+      if (cmd !== 'taskkill') activeMockChild = p;
       return p;
     }
   });
@@ -256,6 +259,53 @@ test('SAAB V2 Operations Console: Shell, Views, Keyboard A11y, Dock Resize, and 
   const snap1 = await page.screenshot();
   const snap2 = await page.screenshot();
   assert.equal(Buffer.compare(snap1, snap2), 0, 'Static desktop shell must produce deterministic zero-jitter screenshots');
+
+  // 8b. Live Workers & Execution Trace Tabs, Deduplication, Reload Restoration, and Termination Cleanup
+  assert.equal((await page.locator('[data-dock-tab="react"]').innerText()).trim(), 'Execution Trace');
+  await page.click('#btnRunScaler');
+  await page.waitForFunction(() => Boolean(document.getElementById('systemStatusText')?.textContent?.includes('RUNNING') || document.getElementById('systemStatusText')?.textContent?.includes('STARTING')));
+
+  activeMockChild.emit('spawn');
+  activeMockChild.stdout.write('  [Worker 0] ReAct Self-Correction on Q1: Attempt 1 failed\n');
+  activeMockChild.emit('message', { type: 'worker_update', payload: { workerId: 0, state: 'solving', title: 'Practice task 04', language: 'mysql', seq: 1 } });
+  activeMockChild.emit('message', { type: 'worker_update', payload: { workerId: 1, state: 'waiting_mutex', title: 'Practice task 05', seq: 1 } });
+  activeMockChild.emit('message', { type: 'worker_update', payload: { workerId: 2, state: 'completed', title: 'Practice task 06', durationMs: 2400, seq: 1 } });
+  activeMockChild.emit('message', { type: 'worker_update', payload: { workerId: 3, state: 'idle', seq: 1 } });
+  activeMockChild.emit('message', {
+    type: 'trace_event',
+    payload: { eventKey: 'ui_dedupe_1', workerId: 0, stage: 'self_correct', title: 'Practice task 04', detail: 'Retry attempt 2/3' }
+  });
+  activeMockChild.emit('message', {
+    type: 'trace_event',
+    payload: { eventKey: 'ui_dedupe_1', workerId: 0, stage: 'self_correct', title: 'Practice task 04', detail: 'Duplicate frame' }
+  });
+
+  await page.click('[data-dock-tab="workers"]');
+  await page.waitForFunction(() => (document.getElementById('workersGrid')?.innerText || '').includes('Practice task 04'));
+  const workersText = await page.locator('#workersGrid').innerText();
+  assert.ok(workersText.includes('Worker 0'));
+  assert.ok(workersText.includes('Processing'));
+  assert.ok(workersText.includes('MYSQL'));
+  assert.ok(workersText.includes('Resource lock'));
+  assert.ok(workersText.includes('Completed in 2.4s'));
+  assert.ok(workersText.includes('Available'));
+
+  await page.click('[data-dock-tab="react"]');
+  await page.waitForFunction(() => document.querySelectorAll('#reactEventFeed .trace-row').length === 1);
+  assert.equal(await page.locator('#reactEventFeed .trace-row').count(), 1, 'Expected zero duplicate trace rows');
+
+  // Reload mid-run -> confirm SSE connected & /api/status restore Workers + Execution Trace!
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('sseStatusText')?.textContent?.includes('Live'));
+  await page.click('[data-dock-tab="workers"]');
+  assert.ok((await page.locator('#workersGrid').innerText()).includes('Practice task 04'));
+  await page.click('[data-dock-tab="react"]');
+  assert.equal(await page.locator('#reactEventFeed .trace-row').count(), 1);
+
+  // Unexpected child termination clears active workers -> Failed
+  activeMockChild.emit('close', 1);
+  await page.click('[data-dock-tab="workers"]');
+  await page.waitForFunction(() => (document.getElementById('workersGrid')?.innerText || '').includes('Failed'));
 
   // 9. SSE Disconnect -> Reconnecting Banner Transition
   await page.route('**/api/stream*', (route) => route.abort());
