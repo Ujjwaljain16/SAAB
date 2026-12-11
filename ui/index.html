@@ -1,561 +1,490 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SAAB Mission Control — Student Academic Assistant & LLM Benchmarking Platform</title>
-  <link rel="stylesheet" href="styles.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SAAB Operations Console — Academic Assistant &amp; Benchmarker</title>
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/components.css" />
+  <link rel="stylesheet" href="./styles/shell.css" />
 </head>
 <body>
-  <!-- Header Bar -->
-  <header>
-    <div class="brand">
-      <div class="brand-icon">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
-          <polyline points="2 17 12 22 22 17"></polyline>
-          <polyline points="2 12 12 17 22 12"></polyline>
-        </svg>
-      </div>
-      <div>
-        <h1 class="brand-title">SAAB Mission Control</h1>
-      </div>
-      <span class="brand-badge">Academic Suite v2.0</span>
-    </div>
-
-    <div style="display: flex; align-items: center; gap: 0.75rem;">
-      <!-- Provider Health Matrix / Gas Gauges -->
-      <div id="providerGasGauges" style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.72rem; font-family: var(--font-mono); background: rgba(15, 23, 42, 0.6); padding: 0.25rem 0.6rem; border-radius: 6px; border: 1px solid var(--border-subtle);">
-        <span id="geminiGauge" title="Gemini Provider Health"><span style="color: var(--accent-emerald);">●</span> Gemini: <span id="geminiRpm">0 RPM</span></span>
-        <span style="color: var(--border-subtle);">|</span>
-        <span id="groqGauge" title="Groq Provider Health"><span style="color: var(--accent-blue);">●</span> Groq: <span id="groqStatus">Ready</span></span>
+  <div class="app-shell" id="appShell" data-sidebar-collapsed="false" data-mobile-nav="closed">
+    <!-- Sticky Operations Header -->
+    <header class="topbar">
+      <div class="topbar__left">
+        <button type="button" class="btn btn--ghost btn--icon" id="btnToggleSidebar" aria-label="Toggle navigation sidebar" title="Toggle sidebar (Ctrl+B)">☰</button>
+        <div class="brand">
+          <span class="brand__mark" aria-hidden="true">SB</span>
+          <h1 class="brand__title">SAAB Console</h1>
+        </div>
+        <span class="badge" id="systemStatusBadge">
+          <span class="badge__dot"></span>
+          <span id="systemStatusText">IDLE</span>
+        </span>
       </div>
 
-      <button id="btnOpenSettings" class="btn btn-secondary" style="font-size: 0.8rem; padding: 0.35rem 0.75rem; display: flex; align-items: center; gap: 0.35rem;">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="3"></circle>
-          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-        </svg>
-        Credentials & Keys
-      </button>
+      <div class="topbar__right">
+        <span class="badge" id="sseStatusBadge" title="Server Event Stream status">
+          <span class="badge__dot"></span>
+          <span id="sseStatusText">SSE: Connecting</span>
+        </span>
+        <button type="button" class="btn btn--sm" id="btnSseReconnect" hidden>Reconnect</button>
 
-      <div class="status-indicator">
-        <div class="status-dot" id="systemDot"></div>
-        <span id="systemStatusText">Ready / Idle</span>
-      </div>
-    </div>
-  </header>
+        <span class="badge topbar__meta-hide-mobile mono" id="geminiRpmBadge">
+          Gemini <span id="geminiRpm">0/15</span> RPM
+        </span>
+        <span class="badge topbar__meta-hide-mobile mono" id="groqStatusBadge">
+          Groq: <span id="groqStatus">Ready</span>
+        </span>
 
-  <!-- Main Content Area -->
-  <main>
-    <!-- Navigation Tabs -->
-    <nav class="tabs" aria-label="Main Navigation">
-      <button class="tab-btn active" data-tab="tab-courses">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
-          <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
-        </svg>
-        BITS Pilani Degree
-      </button>
-
-      <button class="tab-btn" data-tab="tab-answers">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-          <polyline points="14 2 14 8 20 8"></polyline>
-          <line x1="16" y1="13" x2="8" y2="13"></line>
-          <line x1="16" y1="17" x2="8" y2="17"></line>
-          <polyline points="10 9 9 9 8 9"></polyline>
-        </svg>
-        Study Notes & References
-      </button>
-
-      <button class="tab-btn" data-tab="tab-react">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path>
-        </svg>
-        ReAct Inspector
-      </button>
-
-      <button class="tab-btn" data-tab="tab-scaler">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="16 18 22 12 16 6"></polyline>
-          <polyline points="8 6 2 12 8 18"></polyline>
-        </svg>
-        Scaler Learning Hub
-      </button>
-
-      <button class="tab-btn" data-tab="tab-canvas">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
-          <line x1="8" y1="21" x2="16" y2="21"></line>
-          <line x1="12" y1="17" x2="12" y2="21"></line>
-        </svg>
-        Live Viewport
-      </button>
-
-      <button class="tab-btn" data-tab="tab-history">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"></circle>
-          <polyline points="12 6 12 12 16 14"></polyline>
-        </svg>
-        Run History & Audit
-      </button>
-
-      <button class="tab-btn" data-tab="tab-terminal">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <polyline points="4 17 10 11 4 5"></polyline>
-          <line x1="12" y1="19" x2="20" y2="19"></line>
-        </svg>
-        Live Terminal
-      </button>
-    </nav>
-
-    <!-- TAB 1: BITS PILANI DEGREE -->
-    <section id="tab-courses" class="tab-content active">
-      <!-- Quick Stats Grid (Populated dynamically for ALL enrolled subjects) -->
-      <div class="stats-grid" id="statsGridContainer">
-        <!-- Dynamically rendered via app.js for all current degree subjects -->
-      </div>
-
-      <!-- Execution Control Hub -->
-      <div class="control-bar glass">
-        <div class="controls-group">
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Mode:</label>
-          <select id="runMode" class="select-custom">
-            <option value="submit">ASSIST & VERIFY (Live Session)</option>
-            <option value="dry-run">DRY-RUN (Diagnostic & Explanation)</option>
-          </select>
-
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Target Course:</label>
-          <select id="courseFilter" class="select-custom">
-            <option value="">All Pending Deadlines</option>
-          </select>
-
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Limit:</label>
-          <select id="runLimit" class="select-custom">
-            <option value="0">All</option>
-            <option value="1">1 Assignment</option>
-          </select>
-        </div>
-
-        <div class="controls-group">
-          <button id="btnRun" class="btn btn-primary">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-              <polygon points="5 3 19 12 5 21 5 3"></polygon>
-            </svg>
-            Start Academic Assistant
-          </button>
-
-          <button id="btnStop" class="btn btn-danger" style="display: none;">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-              <rect x="6" y="6" width="12" height="12"></rect>
-            </svg>
-            Stop Execution
-          </button>
-        </div>
-      </div>
-
-      <!-- Enrolled Courses Grid -->
-      <div>
-        <div class="section-title">
-          <span>Enrolled Degree Courses & Syllabus Milestones</span>
-          <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-            <button class="btn btn-secondary" id="btnLoginCoursera" style="padding: 0.35rem 0.75rem; font-size: 0.78rem; display: flex; align-items: center; gap: 0.35rem;" title="Open visible Chrome window to log into Coursera / BITS Google account">
-              <span>🔑 Login Coursera</span>
-            </button>
-            <button class="btn btn-secondary" id="btnLoginScaler" style="padding: 0.35rem 0.75rem; font-size: 0.78rem; display: flex; align-items: center; gap: 0.35rem;" title="Open visible Chrome window to log into Scaler account">
-              <span>🔑 Login Scaler</span>
-            </button>
-            <button class="btn btn-secondary" id="btnSyncLiveCourses" style="padding: 0.35rem 0.75rem; font-size: 0.78rem; display: flex; align-items: center; gap: 0.35rem;">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-              </svg>
-              <span>Sync Live Account</span>
-            </button>
-            <button class="btn btn-secondary" id="btnRefreshStatus" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;">
-              🔄 Refresh
-            </button>
-          </div>
-        </div>
-
-        <div class="course-grid" id="courseCardsContainer">
-          <!-- Populated dynamically via app.js -->
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 2: STUDY NOTES & REFERENCE STORE -->
-    <section id="tab-answers" class="tab-content">
-      <div class="section-title">
-        <span>Universal Study Notes & Reference Store</span>
-        <span style="font-size: 0.82rem; color: var(--text-muted);" id="answersSummaryCount">Loading study references...</span>
-      </div>
-
-      <!-- Drag & Drop Upload Zone -->
-      <div class="dropzone" id="dropzone">
-        <div class="dropzone-icon">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="17 8 12 3 7 8"></polyline>
-            <line x1="12" y1="3" x2="12" y2="15"></line>
-          </svg>
-        </div>
-        <h3>Drop PDF Notes, Diagrams, JSON, TXT, or Markdown References Here</h3>
-        <p>Supports curriculum syllabus sheets, lecture notes, textbook references (multimodal Gemini OCR), and semantic question alignment.</p>
-        <button class="btn btn-secondary" id="btnBrowse" type="button">Or Click to Browse File</button>
-        <input type="file" id="fileInput" accept=".pdf,.json,.txt,.md,.png,.jpg,.jpeg,.webp" style="display: none;">
-      </div>
-
-      <!-- Indexed Questions List -->
-      <div class="glass" style="padding: 1.5rem;">
-        <div class="section-title" style="margin-bottom: 1rem;">
-          <span>Indexed Reference Store (<span id="totalQuestionsCount">0</span> reference items available)</span>
-          <input type="text" id="filterQuestionsInput" class="input-custom" placeholder="Search prompts..." style="max-width: 250px;">
-        </div>
-        <div class="questions-list" id="questionsContainer">
-          <!-- Populated dynamically -->
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 3: REACT INSPECTOR -->
-    <section id="tab-react" class="tab-content">
-      <div class="section-title">
-        <span>Agentic ReAct Loop Architecture</span>
-        <span class="badge badge-passed">Autonomous Mode</span>
-      </div>
-
-      <div class="react-pipeline">
-        <div class="pipeline-stage active" id="stageReason">
-          <span class="stage-number">Stage 01</span>
-          <h4 class="stage-title">Reason</h4>
-          <p class="stage-desc">Checks AnswerStore ground-truth, applies negative feedback cache hints, or queries multimodal LLM.</p>
-        </div>
-
-        <div class="pipeline-stage active" id="stageAct">
-          <span class="stage-number">Stage 02</span>
-          <h4 class="stage-title">Act</h4>
-          <p class="stage-desc">Checks chosen option(s) AND actively unchecks non-target options to prevent stale draft contamination.</p>
-        </div>
-
-        <div class="pipeline-stage active" id="stageObserve">
-          <span class="stage-number">Stage 03</span>
-          <h4 class="stage-title">Observe</h4>
-          <p class="stage-desc">Pauses 300ms for virtual DOM settling, reads live aria-checked & input.checked states.</p>
-        </div>
-
-        <div class="pipeline-stage active" id="stageCorrect">
-          <span class="stage-number">Stage 04</span>
-          <h4 class="stage-title">Self-Correct</h4>
-          <p class="stage-desc">If state discrepancy is detected, forces Playwright CDP native override click & verify.</p>
-        </div>
-      </div>
-
-      <!-- Live ReAct Events Feed -->
-      <div class="glass" style="padding: 1.25rem;">
-        <h4 style="font-size: 0.95rem; font-weight: 600; margin-bottom: 0.85rem;">Live ReAct Self-Correction Log</h4>
-        <div id="reactEventFeed" style="display: flex; flex-direction: column; gap: 0.5rem; max-height: 280px; overflow-y: auto;">
-          <div style="font-size: 0.82rem; color: var(--text-muted); font-style: italic;">
-            Ready. Real-time ReAct loop events will appear here when an academic assistant run is initiated.
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 4: SCALER HUB -->
-    <section id="tab-scaler" class="tab-content">
-      <div class="section-title">
-        <span>Scaler Academy Academic Assistant</span>
-        <span class="badge badge-passed">Operational</span>
-      </div>
-
-      <!-- Scaler Execution Control Hub -->
-      <div class="control-bar glass" style="flex-wrap: wrap; gap: 0.75rem;">
-        <div class="controls-group" style="flex-wrap: wrap; gap: 0.65rem;">
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Mode:</label>
-          <select id="scalerRunMode" class="select-custom">
-            <option value="submit">ASSIST & VERIFY (Live Session)</option>
-            <option value="dry-run">DRY-RUN (Diagnostic & Explanation)</option>
-          </select>
-
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Assignment Scope:</label>
-          <select id="scalerScope" class="select-custom">
-            <option value="all">All (MCQs + Coding + Labs)</option>
-            <option value="only-mcq">Only MCQs</option>
-            <option value="only-labs">Only Labs</option>
-            <option value="skip-labs">Skip Labs</option>
-          </select>
-
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Coding Language:</label>
-          <select id="scalerPreferredLang" class="select-custom" title="Used for multi-language coding/DSA problems. Single-language SQL/MySQL problems adapt automatically.">
-            <option value="auto" selected>Auto (Adapt to Editor)</option>
-            <option value="Java">Java</option>
-            <option value="Python">Python</option>
-            <option value="C++">C++</option>
-            <option value="JavaScript">JavaScript</option>
-          </select>
-
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Subject Filter:</label>
-          <input type="text" id="scalerSubjectInput" class="form-input" placeholder="e.g. DSA, Data Engineering" style="width: 175px; padding: 0.45rem 0.65rem;">
-
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Class ID:</label>
-          <input type="text" id="scalerClassInput" class="form-input" placeholder="Optional ID" style="width: 115px; padding: 0.45rem 0.65rem;">
-
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Max Submits:</label>
-          <input type="number" id="scalerMaxSubmissions" min="0" class="form-input" placeholder="0 (All)" style="width: 85px; padding: 0.45rem 0.65rem;">
-        </div>
-
-        <div class="controls-group" style="flex-wrap: wrap; gap: 0.5rem;">
-          <button id="btnRunScaler" class="btn btn-primary">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-              <polygon points="5 3 19 12 5 21 5 3"></polygon>
-            </svg>
-            Start Scaler Assistant
-          </button>
-          <button id="btnStopScaler" class="btn btn-danger" style="display: none;">
-            Stop Execution
-          </button>
-          <button id="btnAuthScaler" class="btn btn-secondary" type="button" title="Open Chrome to sign in or refresh your Scaler session">
-            🔑 Scaler Sign-In
-          </button>
-          <button id="btnClearCache" class="btn btn-secondary" type="button" title="Clear cached AI solutions so SAAB solves fresh">
-            🧹 Clear Cache
-          </button>
-        </div>
-      </div>
-
-      <div class="glass" style="padding: 1.5rem; margin-top: 1.25rem;">
-        <h4 style="font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem; color: #fff;">
-          🚀 Scaler Educational Pipeline Capabilities
-        </h4>
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin-top: 1rem;">
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 1rem; border-radius: 8px; border: 1px solid var(--border-subtle);">
-            <div style="font-weight: 600; color: var(--accent-cyan); margin-bottom: 0.35rem;">Automated Concept Evaluation</div>
-            <div style="font-size: 0.82rem; color: var(--text-muted);">
-              Analyzes question statement, multi-modal diagrams, and attempts. Verifies theoretical concepts using LLM reasoning.
-            </div>
-          </div>
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 1rem; border-radius: 8px; border: 1px solid var(--border-subtle);">
-            <div style="font-weight: 600; color: var(--accent-emerald); margin-bottom: 0.35rem;">Monaco Code Scaffold & Debugging</div>
-            <div style="font-size: 0.82rem; color: var(--text-muted);">
-              Extracts problem statement, test cases, and starter code. Generates syntax-checked solutions directly into the editor.
-            </div>
-          </div>
-          <div style="background: rgba(15, 23, 42, 0.6); padding: 1rem; border-radius: 8px; border: 1px solid var(--border-subtle);">
-            <div style="font-weight: 600; color: var(--accent-blue); margin-bottom: 0.35rem;">ReAct Self-Correction Engine</div>
-            <div style="font-size: 0.82rem; color: var(--text-muted);">
-              Evaluates execution errors (TLE, WA, Compilation Error), evicts faulty solutions, and retries with targeted failure feedback.
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 5: LIVE TERMINAL -->
-    <section id="tab-terminal" class="tab-content">
-      <div class="terminal-card glass">
-        <div class="terminal-header">
-          <div class="terminal-dots">
-            <span class="t-dot t-red"></span>
-            <span class="t-dot t-yellow"></span>
-            <span class="t-dot t-green"></span>
-          </div>
-          <span style="font-size: 0.78rem; font-family: var(--font-mono); color: var(--text-muted);" id="terminalStatus">
-            Terminal Stream: Active
-          </span>
-          <button class="btn btn-secondary" id="btnClearTerminal" style="padding: 0.2rem 0.5rem; font-size: 0.72rem;">
-            Clear
-          </button>
-        </div>
-        <div class="terminal-body" id="terminalOutput">Connected to Mission Control backend SSE stream. Waiting for job execution...</div>
-      </div>
-    </section>
-
-    <!-- TAB 6: LIVE VIEWPORT / CANVAS -->
-    <section id="tab-canvas" class="tab-content">
-      <div class="section-title">
-        <span>Live Headless Browser Stream</span>
-        <div style="display: flex; align-items: center; gap: 0.6rem;">
-          <span class="badge badge-passed" id="viewportStatusBadge">● STREAM READY</span>
-          <button class="btn btn-secondary" id="btnRefreshCanvas" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">
-            ⟳ Refresh
-          </button>
-        </div>
-      </div>
-
-      <div class="glass" style="padding: 1rem; display: flex; flex-direction: column; align-items: center; gap: 0.75rem;">
-        <div style="width: 100%; display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--text-muted); font-family: var(--font-mono);">
-          <span>Viewport Resolution: 1280 × 800 (Auto-Scaled)</span>
-          <span id="canvasLastUpdated">Last frame: Initialized</span>
-        </div>
-        <div style="width: 100%; max-height: 580px; overflow: hidden; border-radius: 8px; border: 1px solid var(--border-subtle); background: #0b0f17; display: flex; justify-content: center; align-items: center;">
-          <img id="liveCanvasImg" src="/api/screenshot/latest" alt="Live Browser Viewport" style="max-width: 100%; max-height: 560px; object-fit: contain; border-radius: 6px;">
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 7: RUN HISTORY & AUDIT -->
-    <section id="tab-history" class="tab-content">
-      <div class="section-title">
-        <span>Historical Execution Envelopes</span>
-        <button class="btn btn-secondary" id="btnRefreshRuns" style="padding: 0.25rem 0.6rem; font-size: 0.75rem;">
-          ⟳ Refresh Runs
+        <button type="button" class="btn btn--sm" id="btnCommandPalette" aria-label="Open Command Palette">
+          Commands <span class="kbd">Ctrl+K</span>
         </button>
       </div>
+    </header>
 
-      <div class="glass" style="padding: 1.25rem;">
-        <div id="runsListContainer" style="display: flex; flex-direction: column; gap: 0.75rem;">
-          <div style="font-size: 0.85rem; color: var(--text-muted); font-style: italic;">
-            Loading archived run audit envelopes...
-          </div>
-        </div>
-      </div>
+    <!-- Main Body Frame -->
+    <div class="shell-frame">
+      <div class="rail-backdrop" id="railBackdrop"></div>
 
-      <!-- Run Detail Inspector Modal / Drawer -->
-      <div id="runDetailDrawer" class="glass" style="display: none; margin-top: 1.25rem; padding: 1.25rem; border: 1px solid var(--accent-blue);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-          <h4 id="detailRunTitle" style="font-size: 1rem; font-weight: 600; color: #fff;">Run Details</h4>
-          <button class="btn btn-secondary" id="btnCloseRunDetail" style="padding: 0.2rem 0.5rem; font-size: 0.75rem;">Close</button>
-        </div>
-        <div id="detailRunMetrics" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; margin-bottom: 1rem;"></div>
-        <h5 style="font-size: 0.85rem; font-weight: 600; color: var(--text-muted); margin-bottom: 0.5rem;">Question & Assessment Execution Timeline</h5>
-        <div id="detailRunEntries" style="display: flex; flex-direction: column; gap: 0.4rem; max-height: 320px; overflow-y: auto;"></div>
-      </div>
-    </section>
-  </main>
-
-  <!-- SETTINGS & CREDENTIALS MODAL -->
-  <div class="modal-backdrop" id="settingsModal">
-    <div class="modal-dialog">
-      <div class="modal-header">
-        <div class="modal-title">
-          <span>⚙️</span>
-          <span>Credentials & AI Configuration</span>
-        </div>
-        <button class="modal-close-btn" id="btnCloseSettings">&times;</button>
-      </div>
-      <div class="modal-body">
-        <div style="background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.2); border-radius: 8px; padding: 0.75rem; margin-bottom: 1.25rem;">
-          <div style="font-size: 0.78rem; color: var(--accent-emerald); font-weight: 600;">🔒 100% Local Privacy Guarantee</div>
-          <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.2rem;">
-            Credentials are saved directly to your machine's <code>.env</code> file. No data is ever transmitted to any third-party server.
-          </div>
-        </div>
-
-        <!-- Gemini API Key -->
-        <div class="form-group">
-          <label class="form-label">Google Gemini API Key (BYOK)</label>
-          <div style="display: flex; gap: 0.5rem;">
-            <input type="password" id="inputGeminiKey" class="form-input" placeholder="AIzaSy...">
-            <button class="btn btn-secondary" id="btnToggleGeminiKey" type="button" style="white-space: nowrap; padding: 0.4rem 0.75rem;">Show</button>
-          </div>
-          <div class="form-help">Free API key from <a href="https://aistudio.google.com/app/apikey" target="_blank" style="color: var(--accent-blue);">Google AI Studio</a>.</div>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Gemini Model</label>
-          <select id="selectGeminiModel" class="select-custom" style="width: 100%;">
-            <option value="gemini-3.5-flash-lite" selected>Gemini 3.5 Flash-Lite (Recommended - High Quota & Fast)</option>
-            <option value="gemini-3.8-flash">Gemini 3.8 Flash (SOTA Agents & Software Engineering)</option>
-            <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Flagship 1M Context & Multimodal)</option>
-            <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite (High Limits Fallback)</option>
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash (Deprecated / Auto-reroutes)</option>
-          </select>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">Preferred Coding Language (DSA / Multi-Lang)</label>
-          <select id="selectPreferredLanguage" class="select-custom" style="width: 100%;">
-            <option value="auto" selected>Auto (Adapt to Editor / Course Default)</option>
-            <option value="Java">Java</option>
-            <option value="Python">Python</option>
-            <option value="C++">C++</option>
-            <option value="JavaScript">JavaScript</option>
-          </select>
-          <div class="form-help">Used when a coding problem offers multiple languages. SQL/MySQL-only problems adapt automatically.</div>
-        </div>
-
-        <button class="btn btn-secondary" id="btnTestGeminiKey" type="button" style="width: 100%; margin-bottom: 1.25rem;">
-          ⚡ Test Gemini Connection
-        </button>
-        <div id="testKeyFeedback" style="display: none; padding: 0.6rem; border-radius: 6px; font-size: 0.8rem; margin-bottom: 1rem;"></div>
-
-        <!-- Groq Fallback API Key -->
-        <div class="form-group">
-          <label class="form-label">Groq API Key (Optional Fast Fallback — Llama 3.3 70B)</label>
-          <input type="password" id="inputGroqKey" class="form-input" placeholder="gsk_...">
-          <div class="form-help">Optional free fallback key from <a href="https://console.groq.com/keys" target="_blank" style="color: var(--accent-blue);">Groq Console</a> for text/code when Gemini hits RPM limits.</div>
-        </div>
-
-        <!-- BITS Coursera Credentials -->
-        <div style="border-top: 1px solid var(--border-subtle); padding-top: 1rem; margin-top: 1rem;">
-          <div style="font-size: 0.9rem; font-weight: 600; color: #fff; margin-bottom: 0.75rem;">
-            🎓 BITS Pilani (Coursera) Google Login
-          </div>
-          <div class="form-group">
-            <label class="form-label">Google / BITS Email</label>
-            <input type="email" id="inputBitsEmail" class="form-input" placeholder="2024eb...@online.bits-pilani.ac.in">
-          </div>
-          <div class="form-group">
-            <label class="form-label">Google Password (Optional if already logged in)</label>
-            <input type="password" id="inputBitsPass" class="form-input" placeholder="••••••••••••">
-            <div class="form-help">Leave blank if your browser profile already has saved Google session cookies.</div>
-          </div>
-        </div>
-
-        <!-- Scaler Credentials -->
-        <div style="border-top: 1px solid var(--border-subtle); padding-top: 1rem; margin-top: 1rem;">
-          <div style="font-size: 0.9rem; font-weight: 600; color: #fff; margin-bottom: 0.75rem;">
-            🚀 Scaler Academy Login
-          </div>
-          <div class="form-group">
-            <label class="form-label">Scaler Email</label>
-            <input type="email" id="inputScalerEmail" class="form-input" placeholder="name@email.com">
-          </div>
-          <div class="form-group">
-            <label class="form-label">Scaler Password</label>
-            <input type="password" id="inputScalerPass" class="form-input" placeholder="••••••••••••">
-          </div>
-        </div>
-
-        <!-- Performance & Cache Controls -->
-        <div style="border-top: 1px solid var(--border-subtle); padding-top: 1rem; margin-top: 1rem;">
-          <div style="font-size: 0.9rem; font-weight: 600; color: #fff; margin-bottom: 0.75rem;">
-            ⚡ Runner Performance & Cache Maintenance
-          </div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
-            <div class="form-group">
-              <label class="form-label">Parallel Workers (1–8)</label>
-              <input type="number" id="inputSolveConcurrency" min="1" max="8" class="form-input" placeholder="4">
-            </div>
-            <div class="form-group">
-              <label class="form-label">API Delay (ms)</label>
-              <input type="number" id="inputApiSpacing" min="0" step="100" class="form-input" placeholder="2200">
-            </div>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Default Subject Filter (Optional)</label>
-            <input type="text" id="inputTargetSubjects" class="form-input" placeholder="Leave blank for all subjects (e.g. DSA, Data Engineering)">
-          </div>
-          <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
-            <button class="btn btn-secondary" id="btnPruneCacheModal" type="button" style="flex: 1;">
-              🩹 Prune Stale Cache
+      <!-- Persistent Left Navigation Rail -->
+      <nav class="rail" aria-label="Primary Workspace Navigation">
+        <div>
+          <div class="rail__group" role="tablist" aria-orientation="vertical" aria-label="Operations Views">
+            <div class="rail__group-label">Operations</div>
+            <button type="button" class="rail__item" role="tab" id="nav-scaler" data-view="scaler" aria-controls="view-scaler" aria-selected="true">
+              <span class="rail__icon" aria-hidden="true">&lt;/&gt;</span>
+              <span class="rail__label">Scaler Learning Hub</span>
             </button>
-            <button class="btn btn-danger" id="btnClearCacheModal" type="button" style="flex: 1;">
-              🧹 Clear All Cache
+            <button type="button" class="rail__item" role="tab" id="nav-bits" data-view="bits" aria-controls="view-bits" aria-selected="false">
+              <span class="rail__icon" aria-hidden="true">🎓</span>
+              <span class="rail__label">BITS Pilani Degree</span>
+              <span class="rail__meta" id="navBitsPendingBadge">0 due</span>
+            </button>
+            <button type="button" class="rail__item" role="tab" id="nav-notes" data-view="notes" aria-controls="view-notes" aria-selected="false">
+              <span class="rail__icon" aria-hidden="true">▤</span>
+              <span class="rail__label">Study Notes</span>
+              <span class="rail__meta" id="navNotesCountBadge">0</span>
+            </button>
+            <button type="button" class="rail__item" role="tab" id="nav-history" data-view="history" aria-controls="view-history" aria-selected="false">
+              <span class="rail__icon" aria-hidden="true">◷</span>
+              <span class="rail__label">Run History</span>
+              <span class="rail__meta" id="navRunsCountBadge">0</span>
             </button>
           </div>
-          <div id="cacheFeedbackModal" style="display: none; padding: 0.55rem; border-radius: 6px; font-size: 0.78rem; margin-top: 0.65rem;"></div>
         </div>
 
-        <button class="btn btn-primary" id="btnSaveSettings" type="button" style="width: 100%; margin-top: 1.25rem;">
-          💾 Save Configuration
-        </button>
+        <div class="rail__group" style="margin-bottom:0;">
+          <div class="rail__group-label">System</div>
+          <button type="button" class="rail__item" id="btnOpenSettings">
+            <span class="rail__icon" aria-hidden="true">⚙</span>
+            <span class="rail__label">Settings &amp; Keys</span>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Workspace + Resizable Monitor Host -->
+      <div class="workspace-host" id="workspaceHost" data-dock-position="bottom" data-dock-open="true">
+        <main class="workspace-scroll" id="workspaceScroll">
+          <div class="workspace-inner">
+
+            <!-- VIEW 1: SCALER LEARNING HUB -->
+            <section id="view-scaler" role="tabpanel" aria-labelledby="nav-scaler">
+              <div class="view-header">
+                <div>
+                  <h2 class="view-header__title">Scaler Learning Hub</h2>
+                  <p class="view-header__desc">Preview coding &amp; MCQ solutions with auto-detected problem runtimes and safe dry-run execution by default.</p>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn--sm" id="btnScalerSyncStatus">↻ Refresh State</button>
+                  <button type="button" class="btn btn--sm" id="btnClearCache"><span id="scalerCacheSummary">Cache: 0 items</span> · Clear</button>
+                </div>
+              </div>
+
+              <div class="readiness-strip" aria-label="Pre-flight Readiness Checks">
+                <span style="font-size:12px; color:var(--text-muted); margin-right:4px;">Pre-flight:</span>
+                <span class="badge" id="preflightGemini"><span class="badge__dot"></span>Checking AI...</span>
+                <span class="badge" id="preflightProfile"><span class="badge__dot"></span>Checking Auth...</span>
+                <span class="badge" id="preflightNotes"><span class="badge__dot"></span>Notes Store: 0 Qs</span>
+                <span class="badge badge--info" id="preflightLifecycle"><span class="badge__dot"></span>Lifecycle: IDLE</span>
+              </div>
+
+              <div class="grid-2" style="margin-top: var(--space-4);">
+                <section class="panel">
+                  <div class="panel__header">
+                    <h3 class="panel__title">1. Execution Mode</h3>
+                    <span class="panel__subtitle">Practice default prevents unintended submissions</span>
+                  </div>
+                  <div class="panel__body" style="display:flex; flex-direction:column; gap:12px;">
+                    <div class="segmented" id="scalerModeGroup" role="radiogroup" aria-label="Execution mode">
+                      <button type="button" class="segmented__btn" role="radio" aria-checked="true" data-value="dry-run">Practice &amp; Dry-Run (Safe)</button>
+                      <button type="button" class="segmented__btn" role="radio" aria-checked="false" data-value="submit">Live Portal Actions</button>
+                    </div>
+                    <p class="field__hint" style="margin:0;">
+                      Practice mode reads curricula, diagnoses failing code, and previews solutions locally without clicking Submit.
+                    </p>
+                  </div>
+                </section>
+
+                <section class="panel">
+                  <div class="panel__header">
+                    <h3 class="panel__title">2. Target Scope &amp; Language</h3>
+                    <span class="panel__subtitle">Respects single-language SQL editors</span>
+                  </div>
+                  <div class="panel__body" style="display:flex; flex-direction:column; gap:12px;">
+                    <div class="segmented" id="scalerScopeGroup" role="radiogroup" aria-label="Problem scope">
+                      <button type="button" class="segmented__btn" role="radio" aria-checked="true" data-value="all">All Types</button>
+                      <button type="button" class="segmented__btn" role="radio" aria-checked="false" data-value="only-mcq">MCQ Only</button>
+                      <button type="button" class="segmented__btn" role="radio" aria-checked="false" data-value="only-labs">Labs Only</button>
+                      <button type="button" class="segmented__btn" role="radio" aria-checked="false" data-value="skip-labs">Skip Labs</button>
+                    </div>
+                    <div class="grid-2" style="gap:10px;">
+                      <div class="field">
+                        <label class="field__label" for="scalerPreferredLang">Coding Language</label>
+                        <select class="select" id="scalerPreferredLang">
+                          <option value="auto">Auto (Editor / Fallback)</option>
+                          <option value="java">Java</option>
+                          <option value="python">Python 3</option>
+                          <option value="cpp">C++</option>
+                          <option value="javascript">JavaScript (Node.js)</option>
+                          <option value="mysql">MySQL</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label class="field__label" for="scalerSubjectInput">Subject Filter</label>
+                        <input type="text" class="input" id="scalerSubjectInput" placeholder="e.g. Data Engineering" />
+                      </div>
+                    </div>
+                    <div class="grid-2" style="gap:10px;">
+                      <div class="field">
+                        <label class="field__label" for="scalerClassInput">Class ID Override</label>
+                        <input type="text" class="input" id="scalerClassInput" placeholder="Optional class ID (e.g. 594119)" />
+                      </div>
+                      <div class="field">
+                        <label class="field__label" for="scalerMaxSubmissions">Max Items Cap</label>
+                        <input type="number" class="input" id="scalerMaxSubmissions" min="0" max="500" value="0" />
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top: var(--space-4);">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn--primary" id="btnRunScaler">▶ Start Scaler Practice Run</button>
+                  <button type="button" class="btn btn--danger" id="btnStopScaler" disabled>■ Stop Process</button>
+                  <button type="button" class="btn" id="btnAuthScaler">Launch Chrome Auth</button>
+                </div>
+                <div class="inline-feedback" id="scalerFeedback"></div>
+              </div>
+            </section>
+
+            <!-- VIEW 2: BITS PILANI DEGREE -->
+            <section id="view-bits" role="tabpanel" aria-labelledby="nav-bits" hidden>
+              <div class="view-header">
+                <div>
+                  <h2 class="view-header__title">BITS Pilani Degree</h2>
+                  <p class="view-header__desc">Coursera BSc CS curriculum progress, synced deadlines queue, and safe practice verification.</p>
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn--sm" id="btnSyncLiveCourses">↻ Sync Live Account</button>
+                  <button type="button" class="btn btn--sm" id="btnLoginCoursera">Coursera Login</button>
+                  <button type="button" class="btn btn--sm" id="btnRefreshStatus">Refresh</button>
+                </div>
+              </div>
+
+              <div class="grid-stats" id="statsGridContainer" style="margin-top: var(--space-4);"></div>
+
+              <section class="panel" style="margin-top: var(--space-4);">
+                <div class="panel__header">
+                  <h3 class="panel__title">Batch Practice Runner</h3>
+                  <span class="panel__subtitle">Manual assignments remain isolated</span>
+                </div>
+                <div class="panel__body" style="display:flex; flex-direction:column; gap:12px;">
+                  <div class="grid-3">
+                    <div class="field">
+                      <label class="field__label" for="runMode">Execution Mode</label>
+                      <select class="select" id="runMode">
+                        <option value="dry-run" selected>Practice &amp; Dry-Run (Safe Preview)</option>
+                        <option value="submit">Live Portal Actions</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="field__label" for="courseFilter">Target Course</label>
+                      <select class="select" id="courseFilter">
+                        <option value="">All Pending Deadlines</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label class="field__label" for="runLimit">Assignment Limit</label>
+                      <select class="select" id="runLimit">
+                        <option value="0">All Pending</option>
+                        <option value="1">1 Assessment</option>
+                        <option value="3">3 Assessments</option>
+                        <option value="5">5 Assessments</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                    <div style="display:flex; gap:8px;">
+                      <button type="button" class="btn btn--primary" id="btnRun">▶ Start BITS Run</button>
+                      <button type="button" class="btn btn--danger" id="btnStop" disabled>■ Stop</button>
+                    </div>
+                    <div class="inline-feedback" id="bitsFeedback"></div>
+                  </div>
+                </div>
+              </section>
+
+              <h3 style="margin: var(--space-5) 0 var(--space-2); font-size:14px; font-weight:600;">Enrolled Courses</h3>
+              <div class="grid-3" id="courseCardsContainer"></div>
+
+              <h3 style="margin: var(--space-5) 0 var(--space-2); font-size:14px; font-weight:600;">Synced Deadlines Queue</h3>
+              <div id="bitsDeadlinesContainer"></div>
+            </section>
+
+            <!-- VIEW 3: STUDY NOTES & ANSWER STORE -->
+            <section id="view-notes" role="tabpanel" aria-labelledby="nav-notes" hidden>
+              <div class="view-header">
+                <div>
+                  <h2 class="view-header__title">Study Notes &amp; Reference Store</h2>
+                  <p class="view-header__desc">Upload local lecture sheets (PDF, JSON, TXT, Markdown) and search verified study Q&amp;As.</p>
+                </div>
+                <span class="badge mono" id="totalQuestionsCount">0 / 0 entries</span>
+              </div>
+
+              <section class="panel" style="margin-top: var(--space-4);">
+                <div class="panel__body" style="display:flex; flex-direction:column; gap:12px;">
+                  <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Upload study notes file">
+                    <p style="margin:0; font-weight:500;">Drop a `.pdf`, `.json`, `.txt`, or `.md` file here</p>
+                    <p class="field__hint" style="margin:4px 0 12px;">Files stay local inside <code>answers/</code> and index automatically.</p>
+                    <button type="button" class="btn btn--sm" id="btnBrowse">Choose File</button>
+                    <input type="file" id="fileInput" accept=".pdf,.json,.txt,.md" hidden />
+                  </div>
+                  <div class="inline-feedback" id="notesFeedback"></div>
+                  <div class="field">
+                    <label class="field__label" for="filterQuestionsInput">Search Study Notes</label>
+                    <input type="search" class="input" id="filterQuestionsInput" placeholder="Filter by question prompt, answer text, or filename..." />
+                  </div>
+                </div>
+              </section>
+
+              <div id="questionsContainer" style="margin-top: var(--space-4);"></div>
+            </section>
+
+            <!-- VIEW 4: RUN HISTORY & SEARCHABLE AUDIT -->
+            <section id="view-history" role="tabpanel" aria-labelledby="nav-history" hidden>
+              <div class="view-header">
+                <div>
+                  <h2 class="view-header__title">Run History &amp; Audit</h2>
+                  <p class="view-header__desc">Search historical executions, inspect failure reasons, and export secret-redacted JSON reports.</p>
+                </div>
+                <button type="button" class="btn btn--sm" id="btnRefreshRuns">↻ Refresh Runs</button>
+              </div>
+
+              <div class="history-split" style="margin-top: var(--space-4);">
+                <div class="run-list" id="runsListContainer" aria-label="Recorded runs"></div>
+
+                <section class="panel" id="runDetailPanel">
+                  <div class="panel__header">
+                    <div>
+                      <h3 class="panel__title" id="detailRunTitle">Select a Run to Inspect</h3>
+                      <div id="detailRunMetrics" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;"></div>
+                    </div>
+                    <button type="button" class="btn btn--sm" id="btnExportRunJson" disabled>Export JSON</button>
+                  </div>
+                  <div class="panel__body" style="display:flex; flex-direction:column; gap:12px;">
+                    <div class="grid-2" style="gap:10px;">
+                      <input type="search" class="input" id="historyEntrySearch" placeholder="Search problem title, error, course..." aria-label="Search run entries" />
+                      <select class="select" id="historyStatusFilter" aria-label="Filter entries by status">
+                        <option value="all">All Statuses</option>
+                        <option value="pass">Pass</option>
+                        <option value="dry-run">Dry-Run</option>
+                        <option value="fail">Fail</option>
+                        <option value="skipped">Skipped</option>
+                      </select>
+                    </div>
+                    <div id="detailRunEntries"></div>
+                  </div>
+                </section>
+              </div>
+            </section>
+
+          </div>
+        </main>
+
+        <!-- Resizable Live Monitor Dock -->
+        <div class="dock-resizer" id="dockResizer" role="separator" tabindex="0" aria-orientation="horizontal" aria-valuemin="140" aria-valuemax="560" aria-valuenow="250" aria-label="Resize live monitor panel"></div>
+
+        <aside class="monitor-dock" id="monitorDock" aria-label="Live Operations Monitor">
+          <div class="monitor-dock__header">
+            <div class="monitor-dock__tabs" role="tablist" aria-label="Monitor views">
+              <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="logs" aria-selected="true">Terminal Logs</button>
+              <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="workers" aria-selected="false">Workers</button>
+              <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="viewport" aria-selected="false">Live Viewport</button>
+              <button type="button" class="monitor-dock__tab" role="tab" data-dock-tab="react" aria-selected="false">ReAct Trace</button>
+            </div>
+            <div class="monitor-dock__actions">
+              <button type="button" class="btn btn--sm btn--ghost hide-mobile" id="btnToggleDockPosition">Dock Right</button>
+              <button type="button" class="btn btn--sm btn--ghost" id="btnToggleDockOpen" title="Toggle Monitor (Ctrl+J)">
+                Collapse <span class="kbd">Ctrl+J</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="monitor-dock__body">
+            <div class="dock-pane" data-dock-pane="logs" id="dockPaneLogs">
+              <div id="terminalOutput"></div>
+            </div>
+
+            <div class="dock-pane" data-dock-pane="workers" id="dockPaneWorkers" hidden style="padding:12px;">
+              <div id="workersGrid" class="grid-stats"></div>
+            </div>
+
+            <div class="dock-pane" data-dock-pane="viewport" id="dockPaneViewport" hidden>
+              <div class="viewport-frame">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                  <span class="field__hint mono" id="canvasLastUpdated">Idle</span>
+                  <button type="button" class="btn btn--sm" id="btnRefreshCanvas">↻ Refresh Frame</button>
+                </div>
+                <img id="liveCanvasImg" src="/api/screenshot/latest" alt="Headless Chromium live viewport stream" />
+              </div>
+            </div>
+
+            <div class="dock-pane" data-dock-pane="react" id="dockPaneReact" hidden style="padding:12px;">
+              <div id="reactEventFeed" style="display:flex; flex-direction:column; gap:8px;"></div>
+            </div>
+          </div>
+        </aside>
       </div>
     </div>
   </div>
-  </main>
 
-  <script src="app.js"></script>
+  <!-- 3-Tab Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal" hidden>
+    <div class="modal-dialog modal-dialog--wide" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+      <div class="modal-dialog__header">
+        <h2 class="modal-dialog__title" id="settingsModalTitle">System Settings &amp; Credentials</h2>
+        <button type="button" class="btn btn--ghost btn--sm" id="btnCloseSettings" aria-label="Close settings">✕</button>
+      </div>
+
+      <div style="padding: 10px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--bg-sidebar); display:flex; gap:6px; flex-wrap:wrap;" role="tablist" aria-label="Settings categories">
+        <button type="button" class="monitor-dock__tab" role="tab" data-settings-tab="ai" aria-selected="true">AI &amp; Models</button>
+        <button type="button" class="monitor-dock__tab" role="tab" data-settings-tab="auth" aria-selected="false">Sessions &amp; Credentials</button>
+        <button type="button" class="monitor-dock__tab" role="tab" data-settings-tab="engine" aria-selected="false">Engine &amp; Cache</button>
+      </div>
+
+      <div class="modal-dialog__body">
+        <!-- Tab 1: AI & Models -->
+        <div data-settings-panel="ai" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="field">
+            <label class="field__label" for="inputGeminiKey">Google Gemini API Key(s)</label>
+            <div style="display:flex; gap:8px;">
+              <input type="password" class="input" id="inputGeminiKey" autocomplete="off" />
+              <button type="button" class="btn btn--sm" id="btnToggleGeminiKey">Show</button>
+            </div>
+            <span class="field__hint">Supports comma-separated keys for pool rotation. Saved strictly to local <code>.env</code>.</span>
+          </div>
+
+          <div class="grid-2" style="gap:10px;">
+            <div class="field">
+              <label class="field__label" for="selectGeminiModel">Gemini Model</label>
+              <select class="select" id="selectGeminiModel">
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recommended)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
+                <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash-Lite</option>
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="selectPreferredLanguage">Default Coding Language</label>
+              <select class="select" id="selectPreferredLanguage">
+                <option value="auto">Auto (Detect Editor / Fallback)</option>
+                <option value="java">Java</option>
+                <option value="python">Python 3</option>
+                <option value="cpp">C++</option>
+                <option value="javascript">JavaScript</option>
+                <option value="mysql">MySQL</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="inputGroqKey">Groq Fallback API Key</label>
+            <input type="password" class="input" id="inputGroqKey" autocomplete="off" />
+          </div>
+
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn btn--sm" id="btnTestGeminiKey">Test Gemini Connection</button>
+            <div class="inline-feedback" id="testKeyFeedback" style="flex:1;"></div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Sessions & Logins -->
+        <div data-settings-panel="auth" hidden style="display:flex; flex-direction:column; gap:12px;">
+          <div class="grid-2" style="gap:10px;">
+            <div class="field">
+              <label class="field__label" for="inputScalerEmail">Scaler Email</label>
+              <input type="email" class="input" id="inputScalerEmail" placeholder="name@sst.scaler.com" />
+            </div>
+            <div class="field">
+              <label class="field__label" for="inputScalerPass">Scaler Password</label>
+              <input type="password" class="input" id="inputScalerPass" autocomplete="off" />
+            </div>
+          </div>
+          <div class="grid-2" style="gap:10px;">
+            <div class="field">
+              <label class="field__label" for="inputBitsEmail">BITS Pilani Coursera Email</label>
+              <input type="email" class="input" id="inputBitsEmail" placeholder="student@online.bits-pilani.ac.in" />
+            </div>
+            <div class="field">
+              <label class="field__label" for="inputBitsPass">BITS Password</label>
+              <input type="password" class="input" id="inputBitsPass" autocomplete="off" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Engine & Cache -->
+        <div data-settings-panel="engine" hidden style="display:flex; flex-direction:column; gap:12px;">
+          <div class="grid-2" style="gap:10px;">
+            <div class="field">
+              <label class="field__label" for="inputSolveConcurrency">Worker Page Pool (1–8)</label>
+              <input type="number" class="input" id="inputSolveConcurrency" min="1" max="8" value="4" />
+            </div>
+            <div class="field">
+              <label class="field__label" for="inputApiSpacing">API Delay Spacing (ms)</label>
+              <input type="number" class="input" id="inputApiSpacing" min="0" max="30000" value="2200" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="field__label" for="inputTargetSubjects">Default Target Subjects Filter</label>
+            <input type="text" class="input" id="inputTargetSubjects" placeholder="e.g. Data Engineering, System Design" />
+          </div>
+
+          <section class="panel">
+            <div class="panel__header">
+              <h3 class="panel__title">Local Solver Cache</h3>
+              <span class="mono" style="font-size:12px; color:var(--text-muted);" id="settingsCacheReadout">0 entries</span>
+            </div>
+            <div class="panel__body" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn--sm" id="btnPruneCacheModal">Prune Stale (&gt;30d)</button>
+              <button type="button" class="btn btn--sm btn--danger" id="btnClearCacheModal">Clear All Cache</button>
+              <div class="inline-feedback" id="cacheFeedbackModal" style="flex:1;"></div>
+            </div>
+          </section>
+        </div>
+
+        <div class="inline-feedback" id="settingsSaveFeedback"></div>
+      </div>
+
+      <div class="modal-dialog__footer">
+        <button type="button" class="btn btn--ghost" id="btnCancelSettings">Cancel</button>
+        <button type="button" class="btn btn--primary" id="btnSaveSettings">Save Configuration</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
 </body>
 </html>

@@ -1,0 +1,105 @@
+/* ==========================================================================
+   SAAB Operations Console — V2 Design Tokens
+   Monochrome zinc/obsidian surface hierarchy + semantic telemetry accents
+   ========================================================================== */
+
+:root {
+  /* Fonts (offline-safe system fallbacks alongside Geist & JetBrains Mono) */
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Surface Ladder */
+  --bg-canvas:     #09090b;
+  --bg-sidebar:    #0d0d11;
+  --bg-surface-1:  #111115;
+  --bg-surface-2:  #18181d;
+  --bg-surface-3:  #202027;
+  --bg-terminal:   #050507;
+
+  /* Borders */
+  --border-subtle:  rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.14);
+  --border-strong:  rgba(255, 255, 255, 0.22);
+  --border-focus:   #3b82f6;
+
+  /* Typography (contrast verified >= 4.5:1 against #111115 & #18181d) */
+  --text-primary:   #fafafa;
+  --text-secondary: #b4b4bd;
+  --text-muted:     #94949f;
+
+  /* Primary Actions */
+  --action-primary-bg:    #fafafa;
+  --action-primary-fg:    #09090b;
+  --action-primary-hover: #e4e4e7;
+  --accent-focus:         #3b82f6;
+
+  /* Semantic States (Strictly Operational) */
+  --status-ok:       #10b981;
+  --status-ok-text:  #34d399;
+  --status-ok-bg:    rgba(16, 185, 129, 0.12);
+  --status-warn:     #f59e0b;
+  --status-warn-text:#fbbf24;
+  --status-warn-bg:  rgba(245, 158, 11, 0.12);
+  --status-err:      #ef4444;
+  --status-err-text: #f87171;
+  --status-err-bg:   rgba(239, 68, 68, 0.12);
+  --status-info:     #3b82f6;
+  --status-info-text:#60a5fa;
+  --status-info-bg:  rgba(59, 130, 246, 0.12);
+
+  /* Layout Dimensions & Spacing Scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-full: 9999px;
+
+  --header-h: 52px;
+  --rail-w: 224px;
+  --rail-collapsed-w: 58px;
+
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.mono, code, pre, .tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

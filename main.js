@@ -4,7 +4,7 @@ import { getQueue, parseProgressCount } from './crawler.js';
 import {
   solve, solverStats, looksTruncated, solveMCQ, solveWorkspace,
   commitSolution, evictSolution, recordWrongMCQOption, assertProviderConfigured, allProvidersExhausted, getQuotaReport,
-  getWrongMCQOptions, makeMCQCacheKey
+  getWrongMCQOptions, makeMCQCacheKey, getProviderTelemetry
 } from './solver.js';
 import { injectAndSubmit } from './injector.js';
 import { slurpWorkspaceContext, injectWorkspaceContext, waitForWorkspaceReady } from './workspace_manager.js';
@@ -46,6 +46,14 @@ process.on('SIGINT', () => handleStopSignal('SIGINT', 'Manually interrupted (SIG
 process.on('SIGTERM', () => handleStopSignal('SIGTERM', 'Terminated (SIGTERM)'));
 
 const DELAY = (ms) => new Promise(r => setTimeout(r, ms));
+
+function emitRunnerEvent(type, payload) {
+  if (typeof process.send === 'function') {
+    try {
+      process.send({ type, timestamp: Date.now(), payload });
+    } catch {}
+  }
+}
 
 // Refuse unknown CLI arguments: a typo like `npm run start :mcq` used to be ignored and silently ran EVERYTHING in live-submit mode.
 const KNOWN_FLAGS = ['--log-time', '--dry-run', '--submit', '--skip-labs', '--only-mcq', '--only-labs', '--bits', '--recheck', '--force', '--refresh-curriculum', '--live', '--clear-cache'];
@@ -248,6 +256,29 @@ async function run() {
     runState.completedClasses.clear();
   }
   const metrics = createRunMetrics();
+  let telemetryTimer = null;
+  let totalPlannedClasses = 0;
+  const emitProgressSnapshot = (phase = 'running') => {
+    emitRunnerEvent('run_progress', {
+      runId: metrics.runId,
+      phase,
+      classesDone: metrics.classesSeen,
+      classesTotal: totalPlannedClasses,
+      solved: metrics.problemsSolved,
+      dryRun: metrics.problemsDryRun,
+      failed: metrics.problemsFailed,
+      skipped: metrics.problemsSkipped
+    });
+  };
+  if (typeof process.send === 'function') {
+    emitRunnerEvent('telemetry', getProviderTelemetry());
+    emitProgressSnapshot('starting');
+    telemetryTimer = setInterval(() => {
+      emitRunnerEvent('telemetry', getProviderTelemetry());
+      emitProgressSnapshot('running');
+    }, 3000);
+    telemetryTimer.unref?.();
+  }
   const userDataDir = process.env.SAAB_PROFILE_DIR
     ? path.resolve(process.env.SAAB_PROFILE_DIR)
     : path.join(process.cwd(), 'temp_chrome_profile');
@@ -337,6 +368,8 @@ async function run() {
       console.log(`Skipping ${queue.length - filteredQueue.length} already completed classes from checkpoint.`);
       metrics.classesSkipped = queue.length - filteredQueue.length;
     }
+    totalPlannedClasses = filteredQueue.length;
+    emitProgressSnapshot('running');
 
     const lockedClasses = new Set();
 
@@ -1126,6 +1159,9 @@ async function run() {
     }
   }
   } finally {
+    if (telemetryTimer) clearInterval(telemetryTimer);
+    emitRunnerEvent('telemetry', getProviderTelemetry());
+    emitProgressSnapshot(globalHaltRun ? 'stopped' : 'completed');
     try {
       const runRecord = {
         runId: metrics.runId,

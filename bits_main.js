@@ -7,8 +7,16 @@ import path from 'path';
 import { BITS_URLS } from './bits_config.js';
 import { discoverDegreeDashboard, crawlCourseOutline, ensureCourseraLoggedIn } from './bits_crawler.js';
 import { processCourseraAssessment } from './bits_handler.js';
-import { solverStats } from './solver.js';
+import { solverStats, getProviderTelemetry } from './solver.js';
 import { answerStore } from './answer_indexer.js';
+
+function emitRunnerEvent(type, payload) {
+  if (typeof process.send === 'function') {
+    try {
+      process.send({ type, timestamp: Date.now(), payload });
+    } catch {}
+  }
+}
 
 let globalHaltRun = false;
 let globalHaltReason = '';
@@ -131,6 +139,28 @@ export async function runBits(options = {}) {
     skipped: 0,
     failed: 0
   };
+  let telemetryTimer = null;
+  const emitBitsProgress = (phase = 'running', totalItems = 0) => {
+    emitRunnerEvent('run_progress', {
+      runId: metrics.runId,
+      phase,
+      classesDone: metrics.assignmentsSeen,
+      classesTotal: totalItems,
+      solved: metrics.solved,
+      dryRun: metrics.dryRun,
+      failed: metrics.failed,
+      skipped: metrics.skipped
+    });
+  };
+  if (typeof process.send === 'function') {
+    emitRunnerEvent('telemetry', getProviderTelemetry());
+    emitBitsProgress('running', 0);
+    telemetryTimer = setInterval(() => {
+      emitRunnerEvent('telemetry', getProviderTelemetry());
+      emitBitsProgress('running', metrics.assignmentsSeen);
+    }, 3000);
+    telemetryTimer.unref?.();
+  }
 
   try {
     // 1. Direct Assignment Mode
@@ -215,6 +245,8 @@ export async function runBits(options = {}) {
         }
 
         await DELAY(2000);
+        emitRunnerEvent('telemetry', getProviderTelemetry());
+        emitBitsProgress('running', targetDeadlines.length);
       }
     } else {
       console.log(`\n============================================================`);
@@ -278,6 +310,9 @@ export async function runBits(options = {}) {
       }
     }
   } finally {
+    if (telemetryTimer) clearInterval(telemetryTimer);
+    emitRunnerEvent('telemetry', getProviderTelemetry());
+    emitBitsProgress(globalHaltRun ? 'stopped' : 'completed', metrics.assignmentsSeen);
     const elapsedSec = Math.round((Date.now() - metrics.startedAt) / 1000);
     console.log(`\n============================================================`);
     console.log(`🎓 BITS Coursera Run Summary`);

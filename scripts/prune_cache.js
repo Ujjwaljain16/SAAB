@@ -22,11 +22,13 @@ export function pruneCache(options = {}) {
   const maxAgeMs = maxDays * 24 * 60 * 60 * 1000;
   const now = Date.now();
 
-  // Check possible cache locations: dataPath('.solver-cache') or cwd/.solver-cache
-  const candidateDirs = [
-    process.env.SAAB_DATA_DIR ? path.join(process.env.SAAB_DATA_DIR, '.solver-cache') : null,
-    path.join(process.cwd(), '.solver-cache')
-  ].filter(Boolean);
+  // Check explicit test/caller cache directory first, or default candidate locations
+  const candidateDirs = options.dir
+    ? [options.dir]
+    : [
+        process.env.SAAB_DATA_DIR ? path.join(process.env.SAAB_DATA_DIR, '.solver-cache') : null,
+        path.join(process.cwd(), '.solver-cache')
+      ].filter(Boolean);
 
   let totalScanned = 0;
   let totalPruned = 0;
