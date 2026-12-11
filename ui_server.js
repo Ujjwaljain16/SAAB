@@ -394,10 +394,14 @@ function updateEnvFile(updates) {
 app.get('/api/settings', (req, res) => {
   const geminiKey = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '';
   const maskedKey = geminiKey ? `${geminiKey.slice(0, 6)}...${geminiKey.slice(-4)}` : '';
+  const groqKey = process.env.GROQ_API_KEY || '';
+  const groqKeyMasked = groqKey ? `${groqKey.slice(0, 6)}...${groqKey.slice(-4)}` : '';
 
   res.json({
     hasGeminiKey: Boolean(geminiKey),
     geminiKeyMasked: maskedKey,
+    hasGroqKey: Boolean(groqKey),
+    groqKeyMasked,
     geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
     preferredLanguage: process.env.PREFERRED_LANGUAGE || 'auto',
     bitsEmail: process.env.BITS_EMAIL || '',
@@ -410,13 +414,14 @@ app.get('/api/settings', (req, res) => {
 // 5. Update user credentials & API keys
 app.post('/api/settings', (req, res) => {
   try {
-    const { geminiApiKey, geminiModel, preferredLanguage, bitsEmail, bitsPassword, scalerEmail, scalerPassword } = req.body || {};
+    const { geminiApiKey, groqApiKey, geminiModel, preferredLanguage, bitsEmail, bitsPassword, scalerEmail, scalerPassword } = req.body || {};
     const updates = {};
 
     if (geminiApiKey) {
       updates.GEMINI_API_KEYS = geminiApiKey.trim();
       updates.GEMINI_API_KEY = geminiApiKey.trim();
     }
+    if (groqApiKey) updates.GROQ_API_KEY = groqApiKey.trim();
     if (geminiModel) updates.GEMINI_MODEL = geminiModel.trim();
     if (preferredLanguage) updates.PREFERRED_LANGUAGE = preferredLanguage.trim();
     if (bitsEmail) updates.BITS_EMAIL = bitsEmail.trim();
@@ -428,6 +433,20 @@ app.post('/api/settings', (req, res) => {
     res.json({ success: true, message: 'Settings saved to local environment successfully.' });
   } catch (err) {
     res.status(500).json({ error: `Failed to save settings: ${err.message}` });
+  }
+});
+
+// 5.1 Clear solver cache from UI without touching terminal
+app.post('/api/cache/clear', async (req, res) => {
+  try {
+    const { pruneCache } = await import('./scripts/prune_cache.js');
+    const summary = pruneCache({ all: true });
+    res.json({
+      success: true,
+      message: `Cleared ${summary?.removed ?? 0} cached solution(s).`
+    });
+  } catch (err) {
+    res.status(500).json({ error: `Failed to clear cache: ${err.message}` });
   }
 });
 
@@ -486,10 +505,13 @@ app.post('/api/run', (req, res) => {
     scalerScope = 'all',
     scalerClass = '',
     scalerSubject = '',
+    preferredLanguage = '',
+    maxSubmissions = 0,
     apiKey = ''
   } = req.body || {};
 
   const args = ['main.js'];
+  const procEnv = { ...process.env, FORCE_COLOR: '1' };
 
   if (platform === 'bits') {
     args.push('--bits');
@@ -509,14 +531,22 @@ app.post('/api/run', (req, res) => {
     else if (scalerScope === 'skip-labs') args.push('--skip-labs');
 
     if (scalerClass) args.push(`--class=${scalerClass}`);
-    if (scalerSubject) args.push(`--subject=${scalerSubject}`);
+    if (scalerSubject) procEnv.TARGET_SUBJECTS = scalerSubject;
+    if (preferredLanguage && preferredLanguage !== 'auto') {
+      args.push(`--lang=${preferredLanguage}`);
+      procEnv.PREFERRED_LANGUAGE = preferredLanguage;
+    } else if (preferredLanguage === 'auto') {
+      procEnv.PREFERRED_LANGUAGE = 'auto';
+    }
+    if (Number(maxSubmissions) > 0) {
+      args.push(`--max-submissions=${Number(maxSubmissions)}`);
+    }
   }
 
   logBuffer.length = 0;
   reactStepsBuffer.length = 0;
   broadcastEvent('run_start', { platform, mode, course, limit, args });
 
-  const procEnv = { ...process.env, FORCE_COLOR: '1' };
   if (apiKey) {
     procEnv.GEMINI_API_KEYS = apiKey.trim();
     procEnv.GEMINI_API_KEY = apiKey.trim();

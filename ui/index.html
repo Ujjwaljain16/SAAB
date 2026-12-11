@@ -273,8 +273,8 @@
       </div>
 
       <!-- Scaler Execution Control Hub -->
-      <div class="control-bar glass">
-        <div class="controls-group">
+      <div class="control-bar glass" style="flex-wrap: wrap; gap: 0.75rem;">
+        <div class="controls-group" style="flex-wrap: wrap; gap: 0.65rem;">
           <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Mode:</label>
           <select id="scalerRunMode" class="select-custom">
             <option value="submit">ASSIST & VERIFY (Live Session)</option>
@@ -283,17 +283,32 @@
 
           <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Assignment Scope:</label>
           <select id="scalerScope" class="select-custom">
-            <option value="all">All (MCQs + Coding Labs)</option>
-            <option value="only-mcq">Only MCQs (--only-mcq)</option>
-            <option value="only-labs">Only Labs (--only-labs)</option>
-            <option value="skip-labs">Skip Labs (--skip-labs)</option>
+            <option value="all">All (MCQs + Coding + Labs)</option>
+            <option value="only-mcq">Only MCQs</option>
+            <option value="only-labs">Only Labs</option>
+            <option value="skip-labs">Skip Labs</option>
           </select>
 
-          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Class ID (Optional):</label>
-          <input type="text" id="scalerClassInput" class="form-input" placeholder="e.g. 12345" style="width: 140px; padding: 0.45rem 0.65rem;">
+          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Coding Language:</label>
+          <select id="scalerPreferredLang" class="select-custom" title="Used for multi-language coding/DSA problems. Single-language SQL/MySQL problems adapt automatically.">
+            <option value="auto" selected>Auto (Adapt to Editor)</option>
+            <option value="Java">Java</option>
+            <option value="Python">Python</option>
+            <option value="C++">C++</option>
+            <option value="JavaScript">JavaScript</option>
+          </select>
+
+          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Subject Filter:</label>
+          <input type="text" id="scalerSubjectInput" class="form-input" placeholder="e.g. DSA, Data Engineering" style="width: 175px; padding: 0.45rem 0.65rem;">
+
+          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Class ID:</label>
+          <input type="text" id="scalerClassInput" class="form-input" placeholder="Optional ID" style="width: 115px; padding: 0.45rem 0.65rem;">
+
+          <label style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted);">Max Submits:</label>
+          <input type="number" id="scalerMaxSubmissions" min="0" class="form-input" placeholder="0 (All)" style="width: 85px; padding: 0.45rem 0.65rem;">
         </div>
 
-        <div class="controls-group">
+        <div class="controls-group" style="flex-wrap: wrap; gap: 0.5rem;">
           <button id="btnRunScaler" class="btn btn-primary">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
               <polygon points="5 3 19 12 5 21 5 3"></polygon>
@@ -302,6 +317,12 @@
           </button>
           <button id="btnStopScaler" class="btn btn-danger" style="display: none;">
             Stop Execution
+          </button>
+          <button id="btnAuthScaler" class="btn btn-secondary" type="button" title="Open Chrome to sign in or refresh your Scaler session">
+            🔑 Scaler Sign-In
+          </button>
+          <button id="btnClearCache" class="btn btn-secondary" type="button" title="Clear cached AI solutions so SAAB solves fresh">
+            🧹 Clear Cache
           </button>
         </div>
       </div>
@@ -461,6 +482,13 @@
           ⚡ Test Gemini Connection
         </button>
         <div id="testKeyFeedback" style="display: none; padding: 0.6rem; border-radius: 6px; font-size: 0.8rem; margin-bottom: 1rem;"></div>
+
+        <!-- Groq Fallback API Key -->
+        <div class="form-group">
+          <label class="form-label">Groq API Key (Optional Fast Fallback — Llama 3.3 70B)</label>
+          <input type="password" id="inputGroqKey" class="form-input" placeholder="gsk_...">
+          <div class="form-help">Optional free fallback key from <a href="https://console.groq.com/keys" target="_blank" style="color: var(--accent-blue);">Groq Console</a> for text/code when Gemini hits RPM limits.</div>
+        </div>
 
         <!-- BITS Coursera Credentials -->
         <div style="border-top: 1px solid var(--border-subtle); padding-top: 1rem; margin-top: 1rem;">

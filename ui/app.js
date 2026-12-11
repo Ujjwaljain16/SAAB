@@ -458,19 +458,41 @@ document.addEventListener('DOMContentLoaded', () => {
   // Scaler Runner
   const btnRunScaler = document.getElementById('btnRunScaler');
   const btnStopScaler = document.getElementById('btnStopScaler');
+  const btnAuthScaler = document.getElementById('btnAuthScaler');
+  const btnClearCache = document.getElementById('btnClearCache');
+  const scalerPreferredLang = document.getElementById('scalerPreferredLang');
 
   if (btnRunScaler) {
     btnRunScaler.addEventListener('click', async () => {
       const mode = document.getElementById('scalerRunMode')?.value || 'submit';
       const scalerScope = document.getElementById('scalerScope')?.value || 'all';
       const scalerClass = document.getElementById('scalerClassInput')?.value?.trim() || '';
+      const scalerSubject = document.getElementById('scalerSubjectInput')?.value?.trim() || '';
+      const preferredLanguage = scalerPreferredLang?.value || 'auto';
+      const maxSubmissions = parseInt(document.getElementById('scalerMaxSubmissions')?.value || '0', 10) || 0;
 
       try {
         btnRunScaler.disabled = true;
+        // Persist user's chosen language preference seamlessly so future runs remember it
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ preferredLanguage })
+        }).catch(() => {});
+        if (selectPreferredLanguage) selectPreferredLanguage.value = preferredLanguage;
+
         const res = await fetch('/api/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ platform: 'scaler', mode, scalerScope, scalerClass })
+          body: JSON.stringify({
+            platform: 'scaler',
+            mode,
+            scalerScope,
+            scalerClass,
+            scalerSubject,
+            preferredLanguage,
+            maxSubmissions
+          })
         });
         const data = await res.json();
         if (!res.ok) {
@@ -484,6 +506,41 @@ document.addEventListener('DOMContentLoaded', () => {
       } finally {
         btnRunScaler.disabled = false;
         fetchStatus();
+      }
+    });
+  }
+
+  if (btnAuthScaler) {
+    btnAuthScaler.addEventListener('click', async () => {
+      btnAuthScaler.disabled = true;
+      try {
+        const res = await fetch('/api/auth/scaler', { method: 'POST' });
+        const data = await res.json();
+        if (res.ok) {
+          alert(data.message || 'Chrome window opened for Scaler sign-in.');
+        } else {
+          alert(`Auth error: ${data.error || 'Failed to launch browser'}`);
+        }
+      } catch (err) {
+        alert(`Auth failed: ${err.message}`);
+      } finally {
+        btnAuthScaler.disabled = false;
+      }
+    });
+  }
+
+  if (btnClearCache) {
+    btnClearCache.addEventListener('click', async () => {
+      if (!confirm('Clear cached AI answers so SAAB solves all problems fresh?')) return;
+      btnClearCache.disabled = true;
+      try {
+        const res = await fetch('/api/cache/clear', { method: 'POST' });
+        const data = await res.json();
+        alert(data.message || 'Solver cache cleared.');
+      } catch (err) {
+        alert(`Failed to clear cache: ${err.message}`);
+      } finally {
+        btnClearCache.disabled = false;
       }
     });
   }
@@ -506,6 +563,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnOpenSettings = document.getElementById('btnOpenSettings');
   const btnCloseSettings = document.getElementById('btnCloseSettings');
   const inputGeminiKey = document.getElementById('inputGeminiKey');
+  const inputGroqKey = document.getElementById('inputGroqKey');
   const btnToggleGeminiKey = document.getElementById('btnToggleGeminiKey');
   const selectGeminiModel = document.getElementById('selectGeminiModel');
   const selectPreferredLanguage = document.getElementById('selectPreferredLanguage');
@@ -526,11 +584,17 @@ document.addEventListener('DOMContentLoaded', () => {
       if (inputGeminiKey && s.geminiKeyMasked) {
         inputGeminiKey.placeholder = `Saved: ${s.geminiKeyMasked}`;
       }
+      if (inputGroqKey && s.groqKeyMasked) {
+        inputGroqKey.placeholder = `Saved: ${s.groqKeyMasked}`;
+      }
       if (selectGeminiModel && s.geminiModel) {
         selectGeminiModel.value = s.geminiModel;
       }
       if (selectPreferredLanguage && s.preferredLanguage) {
         selectPreferredLanguage.value = s.preferredLanguage;
+      }
+      if (scalerPreferredLang && s.preferredLanguage) {
+        scalerPreferredLang.value = s.preferredLanguage;
       }
       if (inputBitsEmail && s.bitsEmail) {
         inputBitsEmail.value = s.bitsEmail;
@@ -624,6 +688,7 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         const payload = {
           geminiApiKey: inputGeminiKey?.value?.trim() || undefined,
+          groqApiKey: inputGroqKey?.value?.trim() || undefined,
           geminiModel: selectGeminiModel?.value || undefined,
           preferredLanguage: selectPreferredLanguage?.value || undefined,
           bitsEmail: inputBitsEmail?.value?.trim() || undefined,
@@ -640,6 +705,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const data = await res.json();
 
         if (res.ok) {
+          if (scalerPreferredLang && payload.preferredLanguage) {
+            scalerPreferredLang.value = payload.preferredLanguage;
+          }
           alert('✓ Configuration saved to local .env successfully!');
           if (settingsModal) settingsModal.classList.remove('active');
         } else {
@@ -999,6 +1067,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Initial Data Load
   fetchStatus();
   fetchAnswers();
+  loadSettings();
   loadRunHistory();
   initSSE();
 });
