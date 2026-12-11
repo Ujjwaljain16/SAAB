@@ -11,7 +11,7 @@ const REQUIRED_DEPS = [
   'express',
   'playwright',
   'dotenv',
-  '@google/generative-ai',
+  '@google/genai',
   'fs-extra',
   'pdf-parse'
 ];

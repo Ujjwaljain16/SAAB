@@ -133,5 +133,8 @@ test('isProblemLocked identifies locked assignment modal and countdown', async (
 
   const unlockedPage = makeMockPage('Q1. Allocate Books\nProblem Description\nGiven an array of integers...');
   assert.equal(await isProblemLocked(unlockedPage), false);
+
+  const proseMentionPage = makeMockPage('Q2. Streams\nThe file will open in append mode when opened.');
+  assert.equal(await isProblemLocked(proseMentionPage), false);
 });
 

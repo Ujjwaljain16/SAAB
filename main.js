@@ -129,6 +129,7 @@ function createRunMetrics(runId = `run_${Date.now()}_${crypto.randomBytes(3).toS
     startedAt: Date.now(),
     classesSeen: 0,
     classesSkipped: 0,
+    classesLocked: 0,
     problemsRead: 0,
     problemsSolved: 0,
     problemsDryRun: 0,
@@ -149,6 +150,9 @@ function printRunSummary(metrics, log) {
   console.log(`Run ID: ${metrics.runId}`);
   console.log(`Classes seen: ${metrics.classesSeen}`);
   console.log(`Classes skipped from checkpoint: ${metrics.classesSkipped}`);
+  if (metrics.classesLocked > 0) {
+    console.log(`Classes locked: ${metrics.classesLocked}`);
+  }
   console.log(`Problems read: ${metrics.problemsRead}`);
   console.log(`Solved: ${metrics.problemsSolved}`);
   console.log(`Dry-run previewed: ${metrics.problemsDryRun}`);
@@ -363,7 +367,7 @@ async function run() {
           console.log(`\n  🔒 [LOCKED CLASS] Assignment problems are locked right now ("Problems will open in..."). Skipping class: ${classUrl}\n`);
           lockedClasses.add(classUrl);
           log.push({ title: `Class: ${classUrl}`, result: 'skipped' });
-          metrics.classesSkipped += 1;
+          metrics.classesLocked += 1;
           return;
         }
 
@@ -411,7 +415,7 @@ async function run() {
             console.log(`\n  🔒 [LOCKED CLASS] Assignment problems are locked right now ("Problems will open in..."). Skipping class: ${classUrl}\n`);
             lockedClasses.add(classUrl);
             log.push({ title: `Class: ${classUrl}`, result: 'skipped' });
-            metrics.classesSkipped += 1;
+            metrics.classesLocked += 1;
             return;
           }
           console.log('No assignment problems found on this page.');

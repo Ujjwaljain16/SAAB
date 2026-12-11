@@ -350,34 +350,54 @@ export async function isProblemLocked(page) {
       bodyText.includes('problems will open in') ||
       bodyText.includes('assignment is locked') ||
       bodyText.includes('locked right now') ||
-      bodyText.includes('will open in') ||
       /\bproblems?\s+are\s+locked\b/i.test(bodyText) ||
       /\bproblems?\s+will\s+open\s+in\b/i.test(bodyText) ||
-      (bodyText.includes('open in') && (bodyText.includes('days') || bodyText.includes('hrs') || bodyText.includes('mins') || bodyText.includes('day') || bodyText.includes('hr') || bodyText.includes('min')))
+      (bodyText.includes('will open in') && /\b\d+\s*(days?|hrs?|hours?|mins?|minutes?)\b/i.test(bodyText))
     ) {
       return true;
     }
 
-    // 2. Lock modals or dialog containers (e.g. panda lock modal)
+    // 1b. Explicit Scaler locked-tab / countdown DOM containers
+    if (document.querySelector('.cr-locked-tab, .cr-tab-locked-info, .cr-tab-locked-info__count-down-container') != null) {
+      return true;
+    }
+
+    // 2. Visible lock modals or dialog containers (e.g. panda lock modal)
+    const isVisible = (el) => {
+      if (!el) return false;
+      if (typeof el.getAttribute === 'function' && el.getAttribute('aria-hidden') === 'true') return false;
+      if (typeof getComputedStyle === 'function') {
+        const style = getComputedStyle(el);
+        if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+      }
+      return true;
+    };
     const modals = Array.from(document.querySelectorAll('[class*="modal"], [class*="dialog"], [class*="popup"], [class*="Modal"], [class*="Overlay"], div[role="dialog"]'));
     for (const m of modals) {
+      if (!isVisible(m)) continue;
       const text = (m.innerText || '').toLowerCase();
-      if (text.includes('locked') || text.includes('open in')) {
+      if (!text.trim()) continue;
+      if (/\blocked\b/i.test(text) || /\bproblems?\s+will\s+open\s+in\b/i.test(text) || /will open in\s+\d+/i.test(text)) {
         return true;
       }
     }
 
-    // 3. Tab bar or header lock indicators (e.g. "Assignment 0/11 🔒")
+    // 3. Tab bar or header lock indicators (e.g. "Assignment 0/11 🔒" or <i class="cr-icon-locked">).
+    // IMPORTANT: Unlocked Scaler tabs render `<i class="cr-icon-unlocked">`, which contains the substring "lock"!
+    // We must match explicit `lock`/`locked` tokens and strictly exclude `unlocked`.
+    const hasLockToken = (str) => {
+      if (!str || /unlocked/i.test(str)) return false;
+      return /(?:^|[^a-z])lock(?:ed)?(?:$|[^a-z])/i.test(str);
+    };
     const tabs = Array.from(document.querySelectorAll('a[href*="/assignment"], [class*="tab"], div[role="tab"]'));
     for (const tab of tabs) {
       const text = (tab.innerText || '').toLowerCase();
       if (text.includes('assignment')) {
-        const hasSvgLock = Array.from(tab.querySelectorAll('svg')).some((svg) => {
-          const cls = (svg.getAttribute('class') || '').toLowerCase();
-          return cls.includes('lock') || /lock/i.test(svg.innerHTML || '');
+        const hasLockIcon = Array.from(tab.querySelectorAll('i, svg, [class*="lock"], [class*="Lock"]')).some((el) => {
+          const cls = (typeof el.className === 'string' ? el.className : (el.getAttribute?.('class') || ''));
+          return hasLockToken(cls) || (el.tagName?.toLowerCase() === 'svg' && hasLockToken(el.innerHTML || ''));
         });
-        const hasLockClass = tab.querySelector('[class*="lock"], [class*="Lock"], i[class*="lock"]') != null;
-        if (text.includes('🔒') || hasSvgLock || hasLockClass) {
+        if (text.includes('🔒') || hasLockIcon) {
           return true;
         }
       }
@@ -397,7 +417,8 @@ export async function detectProblemType(page, { timeoutMs = 20000 } = {}) {
   await page.waitForFunction((sel) => {
     const q = (s) => document.querySelector(s) != null;
     const bodyText = (document.body?.innerText || '').toLowerCase();
-    const isLocked = bodyText.includes('problems are locked') || bodyText.includes('problems will open in') || bodyText.includes('locked right now');
+    const isLocked = bodyText.includes('problems are locked') || bodyText.includes('problems will open in') || bodyText.includes('locked right now') ||
+      q('.cr-locked-tab, .cr-tab-locked-info');
     if (isLocked) return true;
 
     const idButton = Array.from(document.querySelectorAll('button, a')).some((b) => /^open\s*(in\s*)?(the\s*)?(ide|vs\s*code)$/i.test((b.innerText || '').trim()));

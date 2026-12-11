@@ -7,6 +7,9 @@ import path from 'node:path';
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'saab-consensus-test-'));
 process.env.SAAB_DATA_DIR = dataDir;
 process.env.API_SPACING_MS = '0';
+for (const k of ['GEMINI_API_KEY', 'GEMINI_API_KEYS', 'GROK_API_KEY', 'XAI_API_KEY', 'GROQ_API_KEY']) {
+  process.env[k] = '';
+}
 
 const solver = await import('../solver.js');
 

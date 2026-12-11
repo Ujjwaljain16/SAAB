@@ -279,9 +279,8 @@ export class AnswerStore {
 
     for (const key of keys) {
       try {
-        const { GoogleGenerativeAI } = await import('@google/generative-ai');
-        const genAI = new GoogleGenerativeAI(key);
-        const model = genAI.getGenerativeModel({ model: modelName });
+        const { GoogleGenAI } = await import('@google/genai');
+        const ai = new GoogleGenAI({ apiKey: key });
 
         const promptText =
           'Extract all quiz questions with their correct marked answers from this document. ' +
@@ -290,17 +289,23 @@ export class AnswerStore {
           'Format: [ { "prompt": "...", "correctAnswers": ["..."] } ] ' +
           'Do NOT wrap output in markdown fences or commentary.';
 
-        const response = await model.generateContent([
-          {
-            inlineData: {
-              data: dataBuffer.toString('base64'),
-              mimeType
-            }
-          },
-          promptText
-        ]);
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: [{
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  data: dataBuffer.toString('base64'),
+                  mimeType
+                }
+              },
+              { text: promptText }
+            ]
+          }]
+        });
 
-        let text = response.response.text().trim();
+        let text = (typeof response.text === 'string' ? response.text : '').trim();
         let parsed = null;
         try {
           const firstBrace = text.indexOf('{');

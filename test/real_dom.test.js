@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { launchBrowser } from './helpers/browser.js';
 import { SEL } from '../config.js';
 import { slurpMCQContext } from '../mcq_handler.js';
-import { collectAssignmentProblems, detectProblemType, getProblemSolveState, isProblemHref, looksSolved } from '../scaler_page.js';
+import { collectAssignmentProblems, detectProblemType, getProblemSolveState, isProblemHref, isProblemLocked, looksSolved } from '../scaler_page.js';
 
 let browser;
 before(async () => { browser = await launchBrowser(); });
@@ -251,5 +251,32 @@ test('nothing recognisable yet is "unknown", never a guess of "coding"', async (
 test('"coding" requires a real code editor on the page', async () => {
   const page = await pageWith(CODING_HTML);
   assert.equal(await detectProblemType(page, { timeoutMs: 2000 }), 'coding');
+  await page.close();
+});
+
+test('unlocked Assignment tab (cr-icon-unlocked) is NOT misdetected as locked (regression: substring "lock" in "unlocked")', async () => {
+  const unlockedTabs = `<div class="me-cr-tabs">
+    <a class="navigation-tab-item me-cr-tabs__tab-item navigation-tab-item--active" id="classroom-assignment" href="/academy/mentee-dashboard/class/597959/assignment">
+      <div class="me-cr-tabs__tab-item-heading">Assignment<div class="me-cr-tabs__tab-item-stats">10/14</div></div>
+      <i class="cr-icon-unlocked me-cr-tabs__tab-item-icon"></i>
+    </a>
+  </div>`;
+  const page = await pageWith(`${unlockedTabs}${MCQ_HTML}`);
+  assert.equal(await isProblemLocked(page), false, 'cr-icon-unlocked must not trigger lock detection');
+  assert.equal(await detectProblemType(page, { timeoutMs: 2000 }), 'mcq');
+  await page.close();
+});
+
+test('locked Assignment tab (cr-icon-locked / cr-locked-tab) is accurately detected as locked', async () => {
+  const lockedHtml = `<div class="me-cr-tabs">
+    <a class="navigation-tab-item me-cr-tabs__tab-item navigation-tab-item--active" id="classroom-assignment" href="/academy/mentee-dashboard/class/597956/assignment">
+      <div class="me-cr-tabs__tab-item-heading">Assignment<div class="me-cr-tabs__tab-item-stats">0/11</div></div>
+      <i class="cr-icon-locked me-cr-tabs__tab-item-icon"></i>
+    </a>
+  </div>
+  <div class="layout cr-locked-tab"><div class="cr-tab-locked-info">Problems will open in 04 Days</div></div>`;
+  const page = await pageWith(lockedHtml);
+  assert.equal(await isProblemLocked(page), true);
+  assert.equal(await detectProblemType(page, { timeoutMs: 2000 }), 'locked');
   await page.close();
 });

@@ -438,27 +438,29 @@ app.post('/api/test-key', async (req, res) => {
     return res.status(400).json({ success: false, message: 'API key is required to test connectivity.' });
   }
 
-  const modelsToTry = Array.from(new Set([modelName, 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen']));
+  const modelsToTry = Array.from(new Set([modelName, 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen'].filter(Boolean)));
   let lastError = null;
 
   try {
-    const { GoogleGenerativeAI } = await import('@google/generative-ai');
+    const { GoogleGenAI } = await import('@google/genai');
     const firstKey = apiKey.split(',')[0].trim();
-    const genAI = new GoogleGenerativeAI(firstKey);
+    const ai = new GoogleGenAI({ apiKey: firstKey });
 
     for (const m of modelsToTry) {
       try {
-        const model = genAI.getGenerativeModel({ model: m });
-        await model.generateContent('Ping');
-        const fallbackNote = m !== modelName ? ` (tested via fallback ${m} as ${modelName} was experiencing high demand)` : '';
+        await ai.models.generateContent({
+          model: m,
+          contents: [{ role: 'user', parts: [{ text: 'Ping' }] }]
+        });
+        const fallbackNote = m !== modelName ? ` (tested via fallback ${m} as ${modelName} was unavailable)` : '';
         return res.json({ success: true, message: `Connected successfully to Google Gemini (${m})!${fallbackNote}` });
       } catch (mErr) {
         lastError = mErr;
-        // Continue to fallback if high demand / overloaded
-        if (mErr.message?.toLowerCase().includes('demand') || mErr.message?.includes('503') || mErr.message?.includes('429')) {
-          continue;
+        const msg = mErr?.message || '';
+        // Stop immediately on invalid API key / auth failure; otherwise try next model (429/503/404)
+        if (/api.?key|invalid argument|permission|unauthenticated|401|403/i.test(msg) && !/404|not found/i.test(msg)) {
+          break;
         }
-        break;
       }
     }
     res.json({ success: false, message: `Connection failed: ${lastError?.message || 'Could not reach Gemini.'}` });
