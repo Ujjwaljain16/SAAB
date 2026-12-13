@@ -1,65 +1,108 @@
-# 🎓 SAAB — Student Academic Assistant & Benchmarker
+<div align="center">
 
-> **Autonomous Curriculum Progress Auditor, Study Companion & LLM Engineering Benchmarking Suite.**  
-> Built for Computer Science programs (BITS Pilani Coursera BSc CS, Scaler Academy, and modern STEM platforms).
+# SAAB — Autonomous Academic Assistant & Operations Console
 
-[![Node.js Version](https://img.shields.io/badge/Node.js-v18%2B-green.svg)](https://nodejs.org/)
-[![Playwright](https://img.shields.io/badge/Playwright-CDP%20Automation-blue.svg)](https://playwright.dev/)
-[![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-orange.svg)](./extension)
-[![AI Providers](https://img.shields.io/badge/Models-Gemini%20%7C%20Groq%20%7C%20Llama--3-purple.svg)](https://aistudio.google.com/)
-[![Tests](https://img.shields.io/badge/Tests-130%20Passing-brightgreen.svg)](./test)
+**Multi-portal browser automation, curriculum benchmarking, and live operations console for Scaler Academy and BITS Pilani (Coursera BSc CS).**
 
----
+[![SAAB CI](https://github.com/Ujjwaljain16/SAAB/actions/workflows/ci.yml/badge.svg)](https://github.com/Ujjwaljain16/SAAB/actions/workflows/ci.yml)
+[![Node.js](https://img.shields.io/badge/Node.js-20.x%20%7C%2022.x-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Tests](https://img.shields.io/badge/Tests-130%20TAP%20%2B%2013%20DOM%20Suites-10b981)](./test)
+[![Lint](https://img.shields.io/badge/ESLint-0%20Errors-3b82f6)](./eslint.config.js)
+[![Playwright](https://img.shields.io/badge/Browser-Playwright%20Chromium-2ead33?logo=playwright&logoColor=white)](https://playwright.dev/)
 
-## 📌 Overview & Purpose
+<br />
 
-**SAAB** (Student Academic Assistant & Benchmarker) is an open-source educational engineering platform and diagnostic test harness. Designed for engineering students and AI researchers, SAAB bridges the gap between modern generative AI models and real-world computer science curricula.
+<img src="./docs/screenshots/console-desktop.png" alt="SAAB V2 Operations Console showing Scaler Learning Hub, pre-flight readiness strip, and compact live Workers dock" width="100%" />
 
-### What SAAB Does:
-1. **Curriculum Progress & Milestone Auditor**: Connects securely to student learning portals (BITS Pilani BSc on Coursera, Scaler Academy) to audit syllabus progress, track passing grades, detect upcoming submission deadlines, and display a comprehensive unified overview via a local Mission Control dashboard.
-2. **Multi-Modal AI Benchmark Harness**: Evaluates the reasoning, code synthesis, and architectural comprehension of state-of-the-art vision and language models (Gemini 2.5/3.x, Groq/Llama-3.3-70B, etc.) against challenging computer science problem sets (Data Structures & Algorithms, Systems Programming, Database Internals, and DevOps container labs).
-3. **Universal Study Notes & Reference Store (AnswerStore)**: Ingests course reference materials, lecture transcripts, syllabus guides, and verified question banks (PDF, Markdown, JSON, OCR) to ground AI responses with high-precision retrieval and prevent hallucinations.
-4. **Interactive ReAct Diagnostic Loop**: Employs an iterative **Reason ➔ Act ➔ Observe ➔ Self-Correct** loop to assist students in debugging code compilation errors, analyzing failing test cases, and understanding complex algorithmic requirements.
-5. **Companion Browser Extension (v2.0)**: A clean, Manifest V3 companion extension that brings reference lookups, diagnostic hints, and BYOK (Bring Your Own Key) privacy directly into course web pages.
+</div>
 
 ---
 
-## ⚖️ Academic Integrity & Responsible Use
+## What SAAB Actually Does
 
-SAAB is engineered as a **learning companion, study auditor, and benchmarking platform**. 
+SAAB connects headless or visible Chromium sessions (via Playwright Persistent Profiles) with a local multi-provider LLM cascade (`Gemini → Groq → Grok`), an offline study-notes retrieval engine (`AnswerStore`), and an operations console (`http://127.0.0.1:3000`):
 
-- **Diagnostic / Dry-Run Mode (Recommended)**: Use `npm run dry-run` or `npm run benchmark` to generate explanations, diagnose compilation bugs, and explore step-by-step reasoning without submitting anything to remote portals.
-- **Human-in-the-Loop**: When running live assistance, all submissions are gated by completeness audits, confirmation prompts, and explicit user controls.
-- **Institutional Compliance**: Users are encouraged to utilize SAAB in accordance with their institution's learning guidelines and code of conduct.
+- **Safe-by-Default Execution:** Both CLI runners (`main.js`, `bits_main.js`) and the V2 Operations Console launch in **Practice & Dry-Run** mode by default—scanning curricula, parsing questions, verifying SQL/DSA/MCQ candidates, and printing previews locally without clicking portal submission buttons unless `--submit` / confirmed Live mode is explicitly selected.
+- **Scaler Academy Automation Engine ([`main.js`](./main.js)):**
+  - Crawls term subjects and assignment tables ([`crawler.js`](./crawler.js)), skips locked classes (*"Problems will open in..."*), and tracks solved state atomically in `run-state.json`.
+  - Runs a concurrent Playwright worker page pool (`SOLVE_CONCURRENCY=1..8`) with a **coalesced re-auth lock** (one leader worker refreshes expired Google OAuth cookies while sibling workers wait and reload cleanly) and **per-problem execution deadlines** (`PROBLEM_TIMEOUT_MS`) that recycle hung pages ([`concurrency_utils.js`](./concurrency_utils.js)).
+  - **Dynamic Runtime Adaptation:** Automatically locks single-language coding questions (e.g., `MySQL 5.6`, `PySpark`) to the editor's available runtime while respecting user `PREFERRED_LANGUAGE` on multi-language DSA problems ([`scaler_page.js`](./scaler_page.js)).
+  - **ReAct Retries & Self-Correction:** Captures judge error output, evicts failed cache entries, excludes confirmed wrong MCQ options (`MCQ_MAX_TRIES`), and retries cleanly without revisiting scope-skipped or exhausted items across global sweeps.
+  - **Container Labs & VS Code Workspaces:** Acquires an exclusive `AsyncMutex` for Maxwell xterm labs ([`lab_handler.js`](./lab_handler.js)) with command safety filtering ([`lab_guard.js`](./lab_guard.js)) and VS Code IDE workspaces ([`workspace_manager.js`](./workspace_manager.js)).
+- **BITS Pilani Coursera Engine ([`bits_main.js`](./bits_main.js), [`bits_handler.js`](./bits_handler.js), [`bits_crawler.js`](./bits_crawler.js)):**
+  - Syncs live enrolled courses and deadline feeds from the Coursera BSc CS dashboard.
+  - Explicitly isolates **Staff-Graded / Peer-Graded / Group Submissions** (`MANUAL ONLY`) so manual work is never touched.
+  - Matches questions against local lecture notes & JSON/PDF/TXT/MD study sheets ([`answer_indexer.js`](./answer_indexer.js)), enforces DOM radio/checkbox states via CDP verification, and runs a pre-submission completeness audit.
+- **Multi-Provider AI Pool & Rate Governance ([`solver.js`](./solver.js), [`rate_limiter.js`](./rate_limiter.js)):**
+  - Uses Google's `@google/genai` SDK with comma-separated API key rotation (`GEMINI_API_KEYS`) and **model waterfall pooling** (`GEMINI_MODELS`), rolling high-quota Flash-Lite models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) ahead of lower daily-cap models (`gemini-2.5-flash`).
+  - Falls back automatically to Groq (`llama-3.3-70b-versatile`, `qwen/qwen3-32b`) and xAI Grok (`grok-beta`) with sliding-window RPM/RPD limiters, persisted `.quota/` budgets, circuit breakers, and SHA-256 disk caching (`.solver-cache/`).
+- **V2 Operations Console ([`ui_server.js`](./ui_server.js), [`ui/`](./ui)):**
+  - Localhost-bound monochrome operations console with collapsible navigation rail, keyboard Command Palette (`Ctrl+K`), resizable/repositionable Bottom & Right Live Monitor dock (`Ctrl+J`), real-time **Workers** & **Execution Trace** panels over Node IPC + SSE sequence replay, **Study Notes** uploader, searchable **Run History** audit, and 3-tab **Settings & Keys** modal.
+- **Companion Browser Extension ([`./extension`](./extension)):**
+  - Manifest V3 Chrome extension built with Vite + TypeScript (see [`extension/README.md`](./extension/README.md)).
 
 ---
 
-## ✨ System Capabilities
+## Interface Tour
 
-| Capability | Technical Implementation | Purpose |
-|---|---|---|
-| **BITS Pilani Coursera Quizzes** | Autonomous ReAct Loop, Universal AnswerStore (PDF/JSON/TXT/MD), Scramble-Proof Option Matcher, Pre-Submit Auditor | Automated study evaluation, grade synchronization, and knowledge verification |
-| **Mission Control Operations Console (V2)** | Localhost Express (`127.0.0.1:3000`), IPC Child Bridge, SSE Sequence Replay, Vanilla ES Components & Dock | Unified console with resizable live monitor (Logs, Workers, Viewport, Execution Trace) and secret redaction |
-| **Monaco Coding Assistant** | Monaco Editor AST analysis, test-case extraction, multi-attempt compiler feedback reflection | Algorithm debugging, syntax verification, and test case diagnostics |
-| **Multi-Modal Concept Analysis** | Gemini Vision API for circuit diagrams, ER diagrams, and flowcharts; disk-backed SHA-256 caching | Visual question understanding and multi-modal benchmark evaluation |
-| **DevOps Container Diagnostics** | xterm.js terminal integration, Maxwell container sandbox execution, command safety guard | Linux & systems programming sandbox exercise verification |
-| **Universal Reference Indexer** | Fast In-Memory inverted index with Levenshtein fuzzy matching and multi-modal PDF OCR | Grounding model responses against official course syllabus materials |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Right-Docked Split + Execution Trace</strong><br />
+      Authoritative Node IPC events stream directly into a compact chronological timeline (deduplicated per <code>eventKey</code>, zero stdout race conditions).<br /><br />
+      <img src="./docs/screenshots/execution-trace-dock.png" alt="Right-docked Execution Trace view" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>BITS Pilani Degree &amp; Deadlines Queue</strong><br />
+      Synced enrollment metrics, course cards, and deadline classification table with manual project isolation.<br /><br />
+      <img src="./docs/screenshots/bits-degree-view.png" alt="BITS Pilani Degree view" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Settings Modal &amp; Model Waterfall Pool</strong><br />
+      Manage masked BYOK keys, one-click <code>GEMINI_MODELS</code> high-quota presets, live connectivity tests, and solver cache pruning.<br /><br />
+      <img src="./docs/screenshots/settings-waterfall.png" alt="Settings modal AI and Model Waterfall configuration" />
+    </td>
+    <td width="50%" valign="top" align="center">
+      <strong>Responsive Mobile Console (390&times;844)</strong><br />
+      Zero-overflow mobile shell with slide-over navigation drawer and stacked terminal/monitor controls.<br /><br />
+      <img src="./docs/screenshots/console-mobile.png" alt="Responsive mobile layout" width="280" />
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 🚀 One-Command Turnkey Launcher (Zero Setup)
+## Architecture & Security Guarantees
 
-SAAB features an automated zero-setup bootstrapper. Cloning and running on any machine automatically installs missing npm packages, initializes `.env`, and verifies Playwright browser binaries:
+For the full technical specification, see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
+
+<div align="center">
+  <img src="./arch.png" alt="SAAB system architecture diagram" width="85%" />
+</div>
+
+### Production Hardening Built Into the Server & Runners
+
+| Layer | Implementation |
+|---|---|
+| **Localhost & Origin Security** | [`ui_server.js`](./ui_server.js) binds strictly to `127.0.0.1` and validates `Host` and mutating `Origin` / `Referer` headers via `isLocalhostOrigin` ([`ui_server_utils.js`](./ui_server_utils.js)). |
+| **Command Injection Prevention** | `/api/run` validates every field against strict allowlists (`validateRunRequest`) and spawns child processes with `shell: false`. |
+| **Secret Masking & Redaction** | `GET /api/settings` returns masked previews only; `redactSecrets()` scrubs API keys (`AIza...`, `gsk_...`, `xai-...`), `.env` secrets, and bearer tokens from SSE logs, errors, and `/api/runs/:runId` exports. |
+| **Authoritative 9-State Lifecycle** | Tracks `IDLE → PREFLIGHT → STARTING → RUNNING → STOPPING → COMPLETED / STOPPED / FAILED / STARTUP_ERROR`, blocks duplicate runs (`409 Conflict`), and kills child process trees cleanly on server shutdown (`SIGINT`/`SIGTERM`/`exit`) to prevent orphan Chrome processes. |
+| **IPC Telemetry & SSE Replay** | Children spawn with `SAAB_IPC_TRACE=1` as a single authoritative trace source, enforce strictly increasing per-worker sequence IDs (`incoming.seq > current.seq`), sweep non-terminal workers cleanly on termination, and replay missed SSE events (`Last-Event-ID` / `?sinceSeq=`) from a 500-event ring buffer. |
+
+---
+
+## Quick Start
+
+### Option A: Turnkey Launcher (Zero Manual Setup)
+[`scripts/bootstrap.js`](./scripts/bootstrap.js) checks dependencies, initializes `.env`, and runs automatically on `npm start`:
 
 ```powershell
 # Windows (PowerShell)
 npm start
-# or: .\run.ps1
-```
-
-```cmd
-:: Windows (CMD)
-run.bat
+# or .\run.ps1  /  run.bat
 ```
 
 ```bash
@@ -67,264 +110,116 @@ run.bat
 ./run.sh
 ```
 
-Once launched, open your browser at **`http://localhost:3000`** to access the Mission Control Dashboard.
+Then open **`http://127.0.0.1:3000`** (`http://localhost:3000`).
 
----
-
-## ⚡ Quick Start (Manual Setup)
-
-### 1. Clone & Install
+### Option B: Manual Setup
 ```bash
 git clone https://github.com/Ujjwaljain16/SAAB.git
 cd SAAB
 npm install
 npx playwright install chromium
-```
-
-### 2. Configure Environment
-```bash
 cp .env.example .env
 ```
 
-**Minimum required in `.env`:**
+Edit `.env` (or configure everything directly inside **Settings & Keys** in the web console):
 ```env
-# Free API key from Google AI Studio (https://aistudio.google.com/)
-GEMINI_API_KEY=AIzaSy...
-```
-
-**Recommended for High-Volume Fallback:**
-```env
-GEMINI_API_KEY=AIzaSy...
-# Free ultra-fast fallback from Groq (https://console.groq.com/)
+GEMINI_API_KEYS=AIzaSy...
+GEMINI_MODELS=gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash
 GROQ_API_KEY=gsk_...
+SOLVE_CONCURRENCY=4
 ```
 
-### 3. Authenticate Student Sessions (One-Time)
+### Authenticate Portal Sessions (One-Time)
 ```bash
-# Authenticate Scaler Academy session
-npm run auth
-
-# Authenticate Coursera / BITS Pilani Google SSO session
-npm run auth:bits
-```
-A visible browser window opens for you to log in securely. Your local session cookies are saved to gitignored JSON stores for subsequent automated auditing.
-
----
-
-## 🧪 Diagnostic Workflows & CLI Commands
-
-### 1. Safe Diagnostic & Benchmark Mode (Dry-Run)
-In dry-run mode, SAAB inspects pending problems, generates solutions, and displays full diagnostic reasoning without clicking Submit:
-
-```bash
-# Full dry-run across all curriculum modules
-npm run dry-run
-
-# Benchmark MCQ concept understanding
-npm run dry-run:mcq
-
-# Benchmark BITS Coursera coursework offline
-npm run start:bits:dry-run
-
-# Limit diagnostic run to a single assignment
-npm run start:bits:one
-```
-
-### 2. Live Assistance & Verification Mode
-```bash
-# Launch Mission Control Web UI
-npm start
-
-# Run Scaler learning assistant (CLI)
-npm run start:cli
-
-# Target specific modules
-npm run start:mcq           # Conceptual problems only
-npm run start:labs          # DevOps terminal labs & coding
-npm run start:skip-labs     # Exclude terminal container labs
-
-# Target specific subject or class
-node main.js --subject="Modern Databases"
-node main.js --class=570714
-```
-
-### 3. BITS Pilani Coursera Degree Runner
-```bash
-# Synchronize and verify enrolled degree courses
-npm run start:bits
-
-# Target a specific course or assignment
-node main.js --bits --course="modern-databases"
-node main.js --bits --assignment="https://www.coursera.org/learn/modern-databases/team/IAFhO/graded-quiz-for-week-4-5-and-6"
-
-# Load specific course reference notes
-node main.js --bits --answers="answers/modern_databases_week4_5_6.json"
+npm run auth        # Opens Chrome for Scaler Academy login (saves temp_chrome_profile / session.json)
+npm run auth:bits   # Opens Chrome for BITS Pilani Coursera SSO (saves temp_chrome_profile_bits / session_bits.json)
 ```
 
 ---
 
-## 🖥️ Mission Control Web Dashboard
+## Keyboard Shortcuts (Operations Console)
 
-The local Mission Control dashboard provides a unified graphical interface for your academic progress:
+| Shortcut | Action |
+|---|---|
+| `Ctrl+K` / `Cmd+K` | Open **Command Palette** (view switching, dock toggles, SSE reconnect) |
+| `Ctrl+B` / `Cmd+B` | Collapse / expand left navigation rail |
+| `Ctrl+J` / `Cmd+J` | Collapse / expand Live Monitor dock |
+| `Arrow` / `Shift+Arrow` | Resize Bottom or Right monitor split when focus is on the dock separator (`role="separator"`) |
+| `Escape` | Close Command Palette, Settings Modal, Confirm Dialog, or Mobile Navigation Drawer |
+
+---
+
+## CLI & NPM Scripts Reference
+
+### Safe Diagnostic & Dry-Run Workflows (No Submissions)
+```bash
+npm run dry-run             # Scaler full dry-run preview across pending classes
+npm run dry-run:mcq         # Scaler MCQ-only dry-run preview
+npm run start:bits:dry-run  # BITS Coursera dry-run preview across pending quizzes
+npm run start:bits:one      # BITS Coursera single-assessment dry-run (--limit=1)
+```
+
+### Targeted Live Runs
+```bash
+node main.js --submit --only-mcq                 # Scaler MCQ live run
+node main.js --submit --skip-labs                # Scaler MCQ + Coding (skip terminal containers)
+node main.js --submit --only-labs                # Scaler terminal/VS Code labs only
+node main.js --submit --class=594119 --lang=mysql
+node main.js --submit --subject="Data Engineering" --max-submissions=3
+npm run start:bits                               # BITS Coursera live run (--bits --submit)
+```
+
+### Utility & Cache Scripts
+```bash
+npm run cache:prune         # Remove stale (>30d) or corrupt entries from .solver-cache/
+npm run cache:clear         # Empty entire solver cache
+npm run build:extension     # Build Chrome extension in ./extension
+npm run test:extension      # Run Chrome extension Vitest suite
+```
+
+---
+
+## Testing & Verification
+
+All checks run automatically in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) on **Ubuntu (Node `20.x` & `22.x`)**:
 
 ```bash
-npm run ui
-```
-
-Navigate to **`http://localhost:3000`** in any web browser:
-1. **Degree Syllabus Tracker**: Displays enrolled degree courses with real-time status, milestone progress bars, and passing grades.
-2. **Study Notes & Reference Store**: Drag and drop `.pdf`, `.json`, `.txt`, or `.md` lecture notes directly into the UI. The Universal AnswerStore indexes them into memory instantly.
-3. **ReAct Diagnostic Inspector**: Visualizes live CDP enforcement events, option selections, and self-correction steps.
-4. **Live Terminal & Process Control**: Real-time Server-Sent Events (SSE) log output with instant stop controls.
-
----
-
-## 🎓 BITS Pilani (Coursera BSc CS) — ReAct Diagnostic Engine
-
-SAAB implements an **Agentic ReAct Loop (Reason ➔ Act ➔ Observe ➔ Self-Correct)** designed specifically for complex multi-select and single-choice online assessments:
-
-```
-           [ Question Loaded ]
-                   │
-                   ▼
-       ┌───────────────────────┐
-       │   1. REASON (Tiered)   │
-       │ • Reference Notes DB  │
-       │ • Negative Error Cache│
-       │ • Multi-Provider LLM  │
-       └───────────┬───────────┘
-                   │
-                   ▼
-       ┌───────────────────────┐
-       │        2. ACT         │
-       │ • Select target opt   │
-       │ • Uncheck non-target  │
-       └───────────┬───────────┘
-                   │
-                   ▼
-       ┌───────────────────────┐
-       │      3. OBSERVE       │
-       │ • Settle DOM state    │
-       │ • Verify aria-checked │
-       └───────────┬───────────┘
-                   │
-       ┌───────────┴───────────┐
-       │ State Mismatch?       │
-       ├───────────────────────┤
-       │ YES ➔ Self-Correct    │──┐ (Re-enforce via Playwright CDP)
-       │ NO  ➔ Next Question   │  │
-       └───────────────────────┘  │
-                   ▲──────────────┘
-                   │
-                   ▼
-       ┌───────────────────────┐
-       │ 4. PRE-SUBMIT AUDIT   │
-       │ • 100% Answered?      │
-       │ • Targeted Recovery   │
-       └───────────┬───────────┘
-                   │
-                   ▼
-       ┌───────────────────────┐
-       │ 5. POST-SUBMIT REVIEW │
-       │ • Parse Grade (XX.X%) │
-       │ • Negative Error Memory│
-       │ • Verify Passing Goal │
-       └───────────────────────┘
-```
-
-### Empirical Verification Status
-
-| Course | Module / Assessment | Status | Grade | Verification Note |
-|---|---|---|---|---|
-| **Software Development Practices** | Graded Assessment (Weeks 4, 5, 6) | **PASSED** | **100%** | Verified Live |
-| **Modern Databases** | Graded Assessment (Weeks 4, 5, 6) | **PASSED** | **100%** | Verified Live with Reference Store |
-| **Network Programming & Client-Server** | Graded Assessment (Weeks 4, 5, 6) | **PASSED** | **92.5%** | Verified Live |
-| **Weeks 7 & 8 (Upcoming)** | Graded Assessments | **LOCKED** | — | Automatic countdown detection & skip |
-
----
-
-## 🏗️ Repository Architecture
-
-```
-SAAB
-├── ui/                     ← Mission Control Web Dashboard (HTML5, Vanilla CSS, JS)
-│   ├── index.html          ← Glassmorphic dashboard (BITS, Scaler, Reference Store, Terminal)
-│   ├── styles.css          ← Dark glass design system (Inter typography, responsive grid)
-│   └── app.js              ← Client controller (SSE streaming, drag-and-drop ingestion, tabs)
-├── ui_server.js            ← Express backend with SSE streaming, file ingestion, & port fallback
-├── answer_indexer.js       ← Universal ReferenceStore: PDF/JSON/TXT parser with fuzzy matching
-├── answers/                ← Local directory for reference notes, syllabus PDFs, and question banks
-├── bits_main.js            ← BITS Coursera degree runner & early-halt boundary controller
-├── bits_handler.js         ← ReAct enforce/observe loop, completeness audit, & review handler
-├── bits_crawler.js         ← Coursera degree dashboard & course syllabus crawler
-├── bits_auth.js            ← Coursera Google SSO authentication helper
-├── test_bits_dom.js        ← 13-part offline E2E test suite for BITS Coursera
-├── main.js                 ← Scaler orchestrator: crawls queue, spawns worker pool, checkpoints
-├── crawler.js              ← Discovers syllabus assignments from Scaler dashboard
-├── solver.js               ← Multi-model AI engine: Gemini Vision + Groq fallback, caching, retries
-├── injector.js             ← Monaco editor code injection & automated test runner
-├── mcq_handler.js          ← Concept question parser (text + screenshot) & selector
-├── lab_handler.js          ← Maxwell terminal lab: Launch → AI commands → xterm typing
-├── workspace_manager.js    ← Multi-file IDE workspace extractor & code refactorer
-├── code_utils.js           ← Pure algorithmic helpers for parsing & validating LLM code output
-├── lab_guard.js            ← Security filter blocking destructive shell commands (rm -rf, etc.)
-├── config.js               ← DOM selector configuration
-├── scripts/
-│   └── bootstrap.js        ← Zero-setup auto-bootstrapper for dependencies & browsers
-└── test/                   ← Comprehensive unit test suite (109 passing tests)
+npm run lint          # ESLint quality gate (0 errors / 0 warnings)
+npm test              # 130 TAP unit, concurrency, security, and Playwright E2E/UI tests
+node test_bits_dom.js # 13 offline BITS Coursera DOM & AnswerStore workflow suites
 ```
 
 ---
 
-## 🛡️ Reliability & Security Safeguards
+## Repository Structure
 
-- **Multi-Pass Checkpointing**: Progress is atomically persisted in `run-state.json`. Interrupted runs resume exactly where they left off without repeating completed modules.
-- **Strict Command Security Guard**: The Maxwell container runner passes all generated bash commands through [`lab_guard.js`](./lab_guard.js), strictly blocking destructive (`rm -rf`, `:(){ :|:& };:`) or data-exfiltration patterns.
-- **Locked Assignment Guard**: Upcoming assignments guarded by countdown timers (*"Problems will open in XX Days"*) or lock icons are detected immediately and skipped cleanly without burning API calls.
-- **Dynamic Port Collision Handling**: If port `3000` is occupied, `ui_server.js` automatically cascades to ports `3001..3005`.
-- **Negative Error Feedback Memory**: Incorrect options recorded during previous attempts are permanently cached in `.solver-cache/`, preventing repeated errors.
-
----
-
-## 🚦 Rate Limiting & Multi-Model Pooling
-
-SAAB incorporates a production-grade rate limiter ([`rate_limiter.js`](./rate_limiter.js)) to keep API calls within free-tier quotas:
-- **Rolling Rate Limits**: Automatically tracks requests-per-minute (RPM) and requests-per-day (RPD) per key.
-- **Multi-Key Round-Robin**: Rotates through arrays of API keys (`GEMINI_API_KEYS=key1,key2,key3`) across independent Google Cloud projects.
-- **Tiered Multi-Model Waterfall**:
-  ```
-  Gemini 3.1 Flash-Lite ➔ Gemini 3.5 Flash-Lite ➔ Groq (Llama-3.3-70B) ➔ Grok ➔ Graceful Stop
-  ```
-- **Automatic Backoff**: On HTTP 429 responses, the engine backs off exponentially and temporarily lowers request concurrency.
-
----
-
-## 🧪 Testing & Quality Assurance
-
-Run the comprehensive unit test suite:
-```bash
-npm test
-```
-Outputs TAP-compliant results covering all core modules:
-```
-1..109
-# tests 109
-# suites 0
-# pass 109
-# fail 0
+```text
+SAAB/
+├── main.js                   # Scaler worker pool, cross-pass skip logic, ReAct loops & checkpoints
+├── concurrency_utils.js      # Coalesced session re-auth lock & per-problem timeout deadline
+├── crawler.js                # Scaler subject & class curriculum crawler
+├── scaler_page.js / _login.js / _url.js
+├── mcq_handler.js / injector.js / lab_handler.js / lab_guard.js / workspace_manager.js
+├── bits_main.js              # BITS Pilani Coursera orchestrator
+├── bits_handler.js           # Coursera ReAct checkbox enforcer, Study Notes lookup & audit gate
+├── bits_crawler.js / bits_auth.js / bits_config.js / sync_degree_status.js
+├── solver.js / rate_limiter.js / code_utils.js / answer_indexer.js / run_state.js / paths.js
+├── ui_server.js              # Localhost Express + IPC child bridge + SSE replay server
+├── ui_server_utils.js        # Origin checks, allowlist validation, secret redaction, lifecycle FSM
+├── ui/                       # V2 Operations Console (ES modules, tokens/components/shell CSS)
+│   ├── index.html & app.js
+│   ├── components/           # ConfirmDialog, CommandPalette, LogViewer, ResizableDock, InlineFeedback
+│   ├── state/                # Reactive store (saab.workspace.v2) & SSE reconnection FSM
+│   ├── views/                # Scaler Hub, BITS Degree, Study Notes, Run History, Settings Modal
+│   └── styles/               # tokens.css, components.css, shell.css
+├── extension/                # Manifest V3 Chrome companion extension (Vite + TypeScript)
+├── docs/screenshots/         # README console & mobile screenshots
+├── scripts/                  # bootstrap.js, prune_cache.js, run_tests.js
+└── test/                     # 130 TAP unit/server/Playwright E2E tests + test_bits_dom.js
 ```
 
 ---
 
-## 🤝 Contributing
+## Contributing
 
-Contributions are warmly welcomed! Areas for enhancement include:
-- Adding support for additional online computer science learning platforms.
-- Implementing local open-weight model backends via Ollama or vLLM.
-- Expanding the course reference store with specialized vector embeddings.
-
----
-
-## 📄 License
-
-This project is licensed under the [MIT License](./LICENSE).
+Contributions, bug reports, and platform adapter improvements are welcome via issues and pull requests.

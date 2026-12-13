@@ -20,6 +20,7 @@ api-endpoints.json
 curriculum-cache*.json
 *.png
 !arch.png
+!docs/screenshots/*.png
 data/
 runs/
 debug/
