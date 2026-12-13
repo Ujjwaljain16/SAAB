@@ -100,6 +100,14 @@ test('validateRunRequest enforces strict allowlists, safe dry-run default, and b
 
   const badTraversal = validateRunRequest({ platform: 'bits', answersPath: '../../.env' }, { answersDir });
   assert.equal(badTraversal.valid, false);
+
+  const validTerm = validateRunRequest({ platform: 'scaler', scalerTerm: 'SEM 5' }, { answersDir });
+  assert.equal(validTerm.valid, true);
+  assert.ok(validTerm.args.includes('--term=SEM 5'));
+  assert.equal(validTerm.envOverrides.TARGET_TERM, 'SEM 5');
+
+  const badTerm = validateRunRequest({ platform: 'scaler', scalerTerm: '--eval=bad' }, { answersDir });
+  assert.equal(badTerm.valid, false);
 });
 
 test('ui_server binds on 127.0.0.1, enforces Origin checks, masks credentials, and updates .env atomically', async (t) => {

@@ -156,7 +156,11 @@
                         <input type="text" class="input" id="scalerSubjectInput" placeholder="e.g. Data Engineering" />
                       </div>
                     </div>
-                    <div class="grid-2" style="gap:10px;">
+                    <div class="grid-3" style="gap:10px;">
+                      <div class="field">
+                        <label class="field__label" for="scalerTermInput">Term Filter</label>
+                        <input type="text" class="input" id="scalerTermInput" placeholder="e.g. SEM 5 or Term 2" />
+                      </div>
                       <div class="field">
                         <label class="field__label" for="scalerClassInput">Class ID Override</label>
                         <input type="text" class="input" id="scalerClassInput" placeholder="Optional class ID (e.g. 594119)" />
@@ -467,9 +471,15 @@
               <input type="number" class="input" id="inputApiSpacing" min="0" max="30000" value="2200" />
             </div>
           </div>
-          <div class="field">
-            <label class="field__label" for="inputTargetSubjects">Default Target Subjects Filter</label>
-            <input type="text" class="input" id="inputTargetSubjects" placeholder="e.g. Data Engineering, System Design" />
+          <div class="grid-2" style="gap:10px;">
+            <div class="field">
+              <label class="field__label" for="inputTargetSubjects">Default Target Subjects Filter</label>
+              <input type="text" class="input" id="inputTargetSubjects" placeholder="e.g. Data Engineering, System Design" />
+            </div>
+            <div class="field">
+              <label class="field__label" for="inputTargetTerm">Default Target Term (<code>TARGET_TERM</code>)</label>
+              <input type="text" class="input" id="inputTargetTerm" placeholder="e.g. SEM 5 or Term 2" />
+            </div>
           </div>
 
           <section class="panel">

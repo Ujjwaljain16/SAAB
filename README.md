@@ -6,7 +6,7 @@
 
 [![SAAB CI](https://github.com/Ujjwaljain16/SAAB/actions/workflows/ci.yml/badge.svg)](https://github.com/Ujjwaljain16/SAAB/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/Node.js-20.x%20%7C%2022.x-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
-[![Tests](https://img.shields.io/badge/Tests-130%20TAP%20%2B%2013%20DOM%20Suites-10b981)](./test)
+[![Tests](https://img.shields.io/badge/Tests-133%20TAP%20%2B%2013%20DOM%20Suites-10b981)](./test)
 [![Lint](https://img.shields.io/badge/ESLint-0%20Errors-3b82f6)](./eslint.config.js)
 [![Playwright](https://img.shields.io/badge/Browser-Playwright%20Chromium-2ead33?logo=playwright&logoColor=white)](https://playwright.dev/)
 
@@ -27,7 +27,7 @@ SAAB connects headless or visible Chromium sessions (via Playwright Persistent P
   - Crawls term subjects and assignment tables ([`crawler.js`](./crawler.js)), skips locked classes (*"Problems will open in..."*), and tracks solved state atomically in `run-state.json`.
   - Runs a concurrent Playwright worker page pool (`SOLVE_CONCURRENCY=1..8`) with a **coalesced re-auth lock** (one leader worker refreshes expired Google OAuth cookies while sibling workers wait and reload cleanly) and **per-problem execution deadlines** (`PROBLEM_TIMEOUT_MS`) that recycle hung pages ([`concurrency_utils.js`](./concurrency_utils.js)).
   - **Dynamic Runtime Adaptation:** Automatically locks single-language coding questions (e.g., `MySQL 5.6`, `PySpark`) to the editor's available runtime while respecting user `PREFERRED_LANGUAGE` on multi-language DSA problems ([`scaler_page.js`](./scaler_page.js)).
-  - **ReAct Retries & Self-Correction:** Captures judge error output, evicts failed cache entries, excludes confirmed wrong MCQ options (`MCQ_MAX_TRIES`), and retries cleanly without revisiting scope-skipped or exhausted items across global sweeps.
+  - **ReAct Retries & Multi-Select MCQs:** Captures judge error output, evicts failed cache entries, excludes confirmed wrong options (or exact wrong multi-select sets for checkbox questions via `MCQ_MAX_TRIES`), and crawls specific terms via `--term="SEM 5"` (`TARGET_TERM`).
   - **Container Labs & VS Code Workspaces:** Acquires an exclusive `AsyncMutex` for Maxwell xterm labs ([`lab_handler.js`](./lab_handler.js)) with command safety filtering ([`lab_guard.js`](./lab_guard.js)) and VS Code IDE workspaces ([`workspace_manager.js`](./workspace_manager.js)).
 - **BITS Pilani Coursera Engine ([`bits_main.js`](./bits_main.js), [`bits_handler.js`](./bits_handler.js), [`bits_crawler.js`](./bits_crawler.js)):**
   - Syncs live enrolled courses and deadline feeds from the Coursera BSc CS dashboard.
@@ -165,7 +165,7 @@ node main.js --submit --only-mcq                 # Scaler MCQ live run
 node main.js --submit --skip-labs                # Scaler MCQ + Coding (skip terminal containers)
 node main.js --submit --only-labs                # Scaler terminal/VS Code labs only
 node main.js --submit --class=594119 --lang=mysql
-node main.js --submit --subject="Data Engineering" --max-submissions=3
+node main.js --submit --subject="Data Engineering" --term="SEM 5" --max-submissions=3
 npm run start:bits                               # BITS Coursera live run (--bits --submit)
 ```
 
@@ -185,7 +185,7 @@ All checks run automatically in [`.github/workflows/ci.yml`](./.github/workflows
 
 ```bash
 npm run lint          # ESLint quality gate (0 errors / 0 warnings)
-npm test              # 130 TAP unit, concurrency, security, and Playwright E2E/UI tests
+npm test              # 133 TAP unit, concurrency, security, and Playwright E2E/UI tests
 node test_bits_dom.js # 13 offline BITS Coursera DOM & AnswerStore workflow suites
 ```
 
@@ -215,7 +215,7 @@ SAAB/
 ├── extension/                # Manifest V3 Chrome companion extension (Vite + TypeScript)
 ├── docs/screenshots/         # README console & mobile screenshots
 ├── scripts/                  # bootstrap.js, prune_cache.js, run_tests.js
-└── test/                     # 130 TAP unit/server/Playwright E2E tests + test_bits_dom.js
+└── test/                     # 133 TAP unit/server/Playwright E2E tests + test_bits_dom.js
 ```
 
 ---

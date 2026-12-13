@@ -234,13 +234,16 @@ test('SAAB V2 Operations Console: Shell, Views, Keyboard A11y, Dock Resize, and 
   const readout = await page.locator('#settingsCacheReadout').innerText();
   assert.ok(readout.includes('1 entries'), `Expected 1 cached entry in readout, got: ${readout}`);
 
+  await page.fill('#inputTargetTerm', 'SEM 4');
   await page.fill('#inputSolveConcurrency', '2');
   await page.click('#btnSaveSettings');
   await page.waitForFunction(() => document.getElementById('settingsSaveFeedback')?.textContent?.includes('successfully'));
   const savedEnvText = fs.readFileSync(path.join(tempRoot, '.env'), 'utf8');
   assert.match(savedEnvText, /SOLVE_CONCURRENCY=2/);
+  assert.match(savedEnvText, /TARGET_TERM=SEM 4/);
   assert.match(savedEnvText, /GEMINI_MODELS=gemini-3\.5-flash-lite,gemini-3\.1-flash-lite,gemini-2\.5-flash/);
   await page.click('#btnCloseSettings');
+  assert.equal(await page.inputValue('#scalerTermInput'), 'SEM 4');
 
   // 7. Study Notes Search + EmptyState Recovery
   await page.click('#nav-notes');

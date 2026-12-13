@@ -58,7 +58,78 @@ function writeCurriculumCache(term, subjects, queue) {
   } catch {}
 }
 
-export async function getQueue(page) {
+const TERM_TITLE_SEL = '.dropdown__title, .me-cc-header__main, [class*="term-title"], [data-testid*="term"]';
+const TERM_TRIGGER_SEL = '.dropdown__title, .dropdown, [class*="term-selector"], [aria-haspopup="listbox"], button:has-text("SEM"), button:has-text("Term")';
+const TERM_OPTION_SEL = '.dropdown__item, [role="option"], .dropdown-menu li, .dropdown-menu a, [class*="dropdown"] li, [class*="dropdown"] button';
+
+/**
+ * Selects a specific academic term on Scaler's Core Curriculum dashboard if requested
+ * via `--term="..."` or `TARGET_TERM` env var. No-op when `targetTerm` is blank or already active.
+ */
+export async function selectTargetTerm(page, targetTerm = '', opts = {}) {
+  const query = String(targetTerm || '').replace(/\s+/g, ' ').trim();
+  const readActive = async () => page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    return (el?.innerText || '').trim().replace(/\s+/g, ' ');
+  }, TERM_TITLE_SEL).catch(() => 'Current Term');
+
+  const initialTerm = await readActive();
+  if (!query) {
+    return { matched: true, switched: false, activeTerm: initialTerm, availableTerms: [] };
+  }
+
+  const qLower = query.toLowerCase();
+  if (initialTerm && initialTerm.toLowerCase().includes(qLower)) {
+    return { matched: true, switched: false, activeTerm: initialTerm, availableTerms: [] };
+  }
+
+  // Open term switcher dropdown
+  const trigger = page.locator(TERM_TRIGGER_SEL).first();
+  if (!(await trigger.isVisible({ timeout: 2500 }).catch(() => false))) {
+    return { matched: false, switched: false, activeTerm: initialTerm, availableTerms: [] };
+  }
+  await trigger.click().catch(() => {});
+  await page.waitForTimeout(opts.openWaitMs ?? 400);
+
+  const optionTexts = await page.evaluate((optSel) => {
+    const els = Array.from(document.querySelectorAll(optSel));
+    return els.map((el, idx) => ({
+      idx,
+      text: (el.innerText || '').replace(/\s+/g, ' ').trim(),
+      visible: el.offsetParent !== null
+    })).filter((o) => o.text && o.visible);
+  }, TERM_OPTION_SEL).catch(() => []);
+
+  const exact = optionTexts.find((o) => o.text.toLowerCase() === qLower);
+  const partial = optionTexts.find((o) => o.text.toLowerCase().includes(qLower));
+  const chosen = exact || partial;
+
+  if (!chosen) {
+    await page.keyboard.press('Escape').catch(() => {});
+    return {
+      matched: false,
+      switched: false,
+      activeTerm: initialTerm,
+      availableTerms: optionTexts.map((o) => o.text)
+    };
+  }
+
+  await page.evaluate(({ optSel, targetIdx }) => {
+    const el = document.querySelectorAll(optSel)[targetIdx];
+    if (el) el.click();
+  }, { optSel: TERM_OPTION_SEL, targetIdx: chosen.idx }).catch(() => {});
+
+  await page.waitForTimeout(opts.settleMs ?? 1500);
+  const updatedTerm = await readActive();
+  return {
+    matched: true,
+    switched: true,
+    activeTerm: updatedTerm || chosen.text,
+    availableTerms: optionTexts.map((o) => o.text)
+  };
+}
+
+export async function getQueue(page, options = {}) {
   if (!page.url().includes('/core-curriculum')) {
     console.log('Navigating to Scaler Core Curriculum dashboard...');
     await page.goto(normalizeScalerUrl('https://www.scaler.com/academy/mentee-dashboard/core-curriculum/'), { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(async () => {
@@ -67,11 +138,16 @@ export async function getQueue(page) {
   }
   await page.waitForTimeout(2000);
 
+  const requestedTerm = (options.term ?? process.argv.find((a) => a.startsWith('--term='))?.split('=').slice(1).join('=') ?? process.env.TARGET_TERM ?? '').trim();
+  const termResult = await selectTargetTerm(page, requestedTerm);
+  if (requestedTerm && termResult.switched) {
+    console.log(`[Crawler] Switched academic term to: "${termResult.activeTerm}"`);
+  } else if (requestedTerm && !termResult.matched) {
+    console.warn(`[Crawler] ⚠️ Requested term "${requestedTerm}" not found (active: "${termResult.activeTerm}").${termResult.availableTerms.length ? ` Available: ${termResult.availableTerms.join(', ')}` : ''}`);
+  }
+
   // Detect current active term
-  const activeTerm = await page.evaluate(() => {
-    const termEl = document.querySelector('.dropdown__title, .me-cc-header__main, [class*="term-title"]');
-    return (termEl?.innerText || '').trim().replace(/\s+/g, ' ');
-  }).catch(() => 'Current Term');
+  const activeTerm = termResult.activeTerm || 'Current Term';
 
   console.log(`\n============================================================`);
   console.log(`Academic Term: ${activeTerm || 'Active Term'}`);

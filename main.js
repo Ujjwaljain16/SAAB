@@ -3,8 +3,9 @@ import { chromium } from 'playwright';
 import { getQueue, parseProgressCount } from './crawler.js';
 import {
   solve, solverStats, looksTruncated, solveMCQ, solveWorkspace,
-  commitSolution, evictSolution, recordWrongMCQOption, assertProviderConfigured, allProvidersExhausted, getQuotaReport,
-  getWrongMCQOptions, makeMCQCacheKey, getProviderTelemetry
+  commitSolution, evictSolution, recordWrongMCQOption, recordWrongMCQCombination,
+  assertProviderConfigured, allProvidersExhausted, getQuotaReport,
+  getWrongMCQOptions, getWrongMCQCombinations, makeMCQCacheKey, getProviderTelemetry
 } from './solver.js';
 import { injectAndSubmit } from './injector.js';
 import { slurpWorkspaceContext, injectWorkspaceContext, waitForWorkspaceReady } from './workspace_manager.js';
@@ -58,7 +59,7 @@ function emitRunnerEvent(type, payload) {
 
 // Refuse unknown CLI arguments: a typo like `npm run start :mcq` used to be ignored and silently ran EVERYTHING in live-submit mode.
 const KNOWN_FLAGS = ['--log-time', '--dry-run', '--submit', '--skip-labs', '--only-mcq', '--only-labs', '--bits', '--recheck', '--force', '--refresh-curriculum', '--live', '--clear-cache'];
-const KNOWN_PREFIXES = ['--class=', '--subject=', '--max-submissions=', '--course=', '--assignment=', '--e2e-class=', '--e2e-submit-lab=', '--lang=', '--language='];
+const KNOWN_PREFIXES = ['--class=', '--subject=', '--term=', '--max-submissions=', '--course=', '--assignment=', '--e2e-class=', '--e2e-submit-lab=', '--lang=', '--language='];
 const unknownArgs = process.argv.slice(2).filter((a) => !KNOWN_FLAGS.includes(a) && !KNOWN_PREFIXES.some((p) => a.startsWith(p)));
 if (unknownArgs.length > 0) {
   console.error(`Unknown argument(s): ${unknownArgs.join(' ')}`);
@@ -70,6 +71,7 @@ if (unknownArgs.length > 0) {
 const DRY_RUN = !process.argv.includes('--submit') && !process.argv.includes('--live');
 const CLASS_FILTER = process.argv.find(a => a.startsWith('--class='))?.split('=')[1] || '';
 const SUBJECT_FILTER = process.argv.find(a => a.startsWith('--subject='))?.split('=')[1] || '';
+const TERM_FILTER = (process.argv.find(a => a.startsWith('--term='))?.split('=').slice(1).join('=') || process.env.TARGET_TERM || '').trim();
 const USER_PREFERRED_LANGUAGE = (process.argv.find(a => a.startsWith('--lang=') || a.startsWith('--language='))?.split('=')[1] || process.env.PREFERRED_LANGUAGE || process.env.CODING_LANGUAGE || '').trim();
 const SKIP_LABS = process.argv.includes('--skip-labs') || process.env.SKIP_LABS === 'true';
 const ONLY_MCQ = process.argv.includes('--only-mcq') || process.env.ONLY_MCQ === 'true';
@@ -357,7 +359,7 @@ async function run() {
 
     const queue = E2E_CLASS
       ? [{ classUrl: normalizeScalerUrl(`/academy/mentee-dashboard/class/${E2E_CLASS}`), pending: 'Assignment 0/0', subject: process.env.E2E_SUBJECT || 'SST DevOps & Cloud' }]
-      : await getQueue(mainPage);
+      : await getQueue(mainPage, { term: TERM_FILTER });
     let filteredQueue = queue;
     if (SUBJECT_FILTER) {
       filteredQueue = filteredQueue.filter(({ subject }) => (subject || '').toLowerCase().includes(SUBJECT_FILTER.toLowerCase()));
@@ -898,7 +900,9 @@ async function run() {
               }
 
               problemContent = await slurpMCQContext(page);
-              const triedWrong = getWrongMCQOptions(makeMCQCacheKey(problemContent));
+              const isMulti = Boolean(problemContent.isMultiSelect);
+              const mcqCacheKey = makeMCQCacheKey(problemContent);
+              const triedWrong = isMulti ? getWrongMCQCombinations(mcqCacheKey) : getWrongMCQOptions(mcqCacheKey);
               if (triedWrong.length >= MAX_MCQ_TRIES) {
                 console.log(`  [Worker ${workerId}] Already tried ${triedWrong.length} wrong answers (limit ${MAX_MCQ_TRIES}); leaving it: ${problem.title}`);
                 skippedInPass.add(canonicalSolveUrl);
@@ -920,7 +924,7 @@ async function run() {
               }
 
               const attemptsNote = problemContent.attemptsLeft == null ? '' : `, ${problemContent.attemptsLeft} attempt(s) left on page`;
-              console.log(`  [Worker ${workerId}] Solving MCQ (try ${mcqTry}/${MAX_MCQ_TRIES}${attemptsNote}): ${problem.title}`);
+              console.log(`  [Worker ${workerId}] Solving ${isMulti ? 'multi-select ' : ''}MCQ (try ${mcqTry}/${MAX_MCQ_TRIES}${attemptsNote}): ${problem.title}`);
               reportWorker(workerId, 'solving', {
                 pass: passNum,
                 title: problem.title,
@@ -952,10 +956,17 @@ async function run() {
                 break;
               }
 
+              const targetMcqAnswer = isMulti
+                ? (Array.isArray(mcqResult.selectedIndices) && mcqResult.selectedIndices.length > 0 ? mcqResult.selectedIndices : [mcqResult.bestOptionIndex])
+                : mcqResult.bestOptionIndex;
+
               if (DRY_RUN) {
                 metrics.problemsDryRun += 1;
                 log.push({ title: problem.title, result: 'dry-run' });
-                console.log(`  [Worker ${workerId}] ↺ DRY-RUN MCQ Option: ${mcqResult.bestOptionIndex + 1}`);
+                const previewText = isMulti
+                  ? targetMcqAnswer.map((i) => i + 1).join(', ')
+                  : String(mcqResult.bestOptionIndex + 1);
+                console.log(`  [Worker ${workerId}] ↺ DRY-RUN MCQ Option(s): ${previewText}`);
                 break;
               }
 
@@ -976,13 +987,17 @@ async function run() {
                 maxAttempts: MAX_MCQ_TRIES
               });
               metrics.submitAttempts += 1;
-              const mcqInjectResult = await injectMCQAnswer(page, mcqResult.bestOptionIndex);
+              const mcqInjectResult = await injectMCQAnswer(page, targetMcqAnswer);
 
               if (mcqInjectResult.status === 'pass') {
                 metrics.problemsSolved += 1;
                 log.push({ title: problem.title, result: 'pass' });
                 console.log(`  [Worker ${workerId}] ✓ MCQ Passed (try ${mcqTry}): ${problem.title}`);
-                commitSolution(mcqResult.cacheKey, { bestOptionIndex: mcqResult.bestOptionIndex, reasoning: mcqResult.reasoning });
+                commitSolution(mcqResult.cacheKey, {
+                  selectedIndices: isMulti ? targetMcqAnswer : [mcqResult.bestOptionIndex],
+                  bestOptionIndex: mcqResult.bestOptionIndex,
+                  reasoning: mcqResult.reasoning
+                });
                 markProblemComplete(runState, solveUrl);
                 break;
               }
@@ -1002,15 +1017,22 @@ async function run() {
 
               const confirmedWrong = mcqInjectResult.verdict === 'Incorrect';
               if (confirmedWrong) {
-                recordWrongMCQOption(mcqResult.cacheKey, mcqResult.bestOptionIndex);
-                console.log(`  [Worker ${workerId}] 🔁 ReAct Self-Correction on ${problem.title}: Option ${String.fromCharCode(65 + mcqResult.bestOptionIndex)} was wrong (${mcqInjectResult.verdict}). Excluding from retry ${mcqTry + 1}/${MAX_MCQ_TRIES}...`);
+                if (isMulti) {
+                  recordWrongMCQCombination(mcqResult.cacheKey, targetMcqAnswer);
+                } else {
+                  recordWrongMCQOption(mcqResult.cacheKey, mcqResult.bestOptionIndex);
+                }
+                const wrongLabel = isMulti
+                  ? `Options [${targetMcqAnswer.map((i) => String.fromCharCode(65 + i)).join(', ')}]`
+                  : `Option ${String.fromCharCode(65 + mcqResult.bestOptionIndex)}`;
+                console.log(`  [Worker ${workerId}] 🔁 ReAct Self-Correction on ${problem.title}: ${wrongLabel} wrong (${mcqInjectResult.verdict}). Excluding from retry ${mcqTry + 1}/${MAX_MCQ_TRIES}...`);
                 reportWorker(workerId, 'retrying', {
                   pass: passNum,
                   title: problem.title,
                   problemType: 'mcq',
                   attempt: mcqTry + 1,
                   maxAttempts: MAX_MCQ_TRIES,
-                  detail: `Excluding Option ${String.fromCharCode(65 + mcqResult.bestOptionIndex)}`
+                  detail: `Excluding ${wrongLabel}`
                 });
                 emitRunnerEvent('trace_event', {
                   eventKey: `p${passNum}:w${workerId}:${canonicalSolveUrl}:mcq_retry:${mcqTry}`,
@@ -1019,7 +1041,7 @@ async function run() {
                   title: problem.title,
                   attempt: mcqTry + 1,
                   maxAttempts: MAX_MCQ_TRIES,
-                  detail: `Option ${String.fromCharCode(65 + mcqResult.bestOptionIndex)} wrong (${mcqInjectResult.verdict})`
+                  detail: `${wrongLabel} wrong (${mcqInjectResult.verdict})`
                 });
               }
 

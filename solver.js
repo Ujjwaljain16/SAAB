@@ -786,6 +786,7 @@ export function makeMCQCacheKey(problemContent) {
 
 export function readMCQCache(cacheKey) {
   const entry = CACHE_MEMORY.get(cacheKey);
+  if (Array.isArray(entry?.selectedIndices) && entry.selectedIndices.length > 0) return entry;
   return typeof entry?.bestOptionIndex === 'number' ? entry : null;
 }
 
@@ -795,11 +796,35 @@ export function getWrongMCQOptions(cacheKey) {
   return Array.isArray(entry?.indices) ? entry.indices : [];
 }
 
+/** Exact multi-select combinations the judge already rejected (canonical "0,2" strings). */
+export function getWrongMCQCombinations(cacheKey) {
+  const entry = CACHE_MEMORY.get(`wrong_${cacheKey}`);
+  return Array.isArray(entry?.combinations) ? entry.combinations : [];
+}
+
 export function recordWrongMCQOption(cacheKey, optionIndex) {
   if (!cacheKey || !Number.isInteger(optionIndex)) return;
   const key = `wrong_${cacheKey}`;
   const indices = Array.from(new Set([...getWrongMCQOptions(cacheKey), optionIndex]));
-  const entry = { indices, updatedAt: new Date().toISOString() };
+  const combinations = getWrongMCQCombinations(cacheKey);
+  const entry = { indices, combinations, updatedAt: new Date().toISOString() };
+  CACHE_MEMORY.set(key, entry);
+  try {
+    ensureCacheDir();
+    writeJsonAtomic(path.join(CACHE_DIR, `${key}.json`), entry);
+  } catch {
+    // best-effort
+  }
+}
+
+export function recordWrongMCQCombination(cacheKey, selectedIndices) {
+  if (!cacheKey || !Array.isArray(selectedIndices)) return;
+  const normalized = Array.from(new Set(selectedIndices.filter((n) => Number.isInteger(n) && n >= 0))).sort((a, b) => a - b);
+  if (normalized.length === 0) return;
+  const key = `wrong_${cacheKey}`;
+  const indices = getWrongMCQOptions(cacheKey);
+  const combinations = Array.from(new Set([...getWrongMCQCombinations(cacheKey), normalized.join(',')]));
+  const entry = { indices, combinations, updatedAt: new Date().toISOString() };
   CACHE_MEMORY.set(key, entry);
   try {
     ensureCacheDir();
@@ -1242,6 +1267,7 @@ export async function solveMCQ(problemContent, options = {}) {
   solverStats.cacheMisses++;
 
   const wrongOptions = getWrongMCQOptions(cacheKey);
+  const wrongCombinations = getWrongMCQCombinations(cacheKey);
   const optionCount = (problemContent.options || []).length;
   const isMulti = Boolean(problemContent.isMultiSelect);
 
@@ -1288,8 +1314,11 @@ export async function solveMCQ(problemContent, options = {}) {
 
     if (converted.length === 0) return null;
 
-    const uniquePicks = Array.from(new Set(converted)).filter((i) => !wrongOptions.includes(i));
+    const uniquePicks = isMulti
+      ? Array.from(new Set(converted)).sort((a, b) => a - b)
+      : Array.from(new Set(converted)).filter((i) => !wrongOptions.includes(i));
     if (uniquePicks.length === 0) return null;
+    if (isMulti && wrongCombinations.includes(uniquePicks.join(','))) return null;
 
     return {
       selectedIndices: isMulti ? uniquePicks : [uniquePicks[0]],
@@ -1323,11 +1352,12 @@ export async function solveMCQ(problemContent, options = {}) {
       }
     }
 
-    const validPicks = Array.from(new Set(letterMatches)).filter(
-      (idx) => idx >= 0 && idx < optionCount && !wrongOptions.includes(idx)
-    );
+    const validPicks = isMulti
+      ? Array.from(new Set(letterMatches)).filter((idx) => idx >= 0 && idx < optionCount).sort((a, b) => a - b)
+      : Array.from(new Set(letterMatches)).filter((idx) => idx >= 0 && idx < optionCount && !wrongOptions.includes(idx));
 
     if (validPicks.length === 0) return null;
+    if (isMulti && wrongCombinations.includes(validPicks.join(','))) return null;
 
     return {
       selectedIndices: isMulti ? validPicks : [validPicks[0]],
@@ -1351,9 +1381,13 @@ export async function solveMCQ(problemContent, options = {}) {
     return normalized;
   };
 
-  const wrongHint = wrongOptions.length
-    ? `\nThe judge already rejected these option indices - do NOT choose them: ${wrongOptions.join(', ')}.\n`
-    : '';
+  const wrongHint = isMulti
+    ? (wrongCombinations.length
+        ? `\nThe judge already rejected these exact multi-select combinations - do NOT return the exact same set again: ${wrongCombinations.map((c) => `[${c}]`).join('; ')}.\n`
+        : '')
+    : (wrongOptions.length
+        ? `\nThe judge already rejected these option indices - do NOT choose them: ${wrongOptions.join(', ')}.\n`
+        : '');
 
   const multiSelectInstruction = isMulti
     ? `\nIMPORTANT: This is a MULTI-SELECT question (checkboxes). One or MORE options can be correct. You MUST select ALL options that apply.\nReturn "selectedIndices" as a JSON array of 0-based integers (e.g. [0, 1, 2] for options A, B, and C).\n`
@@ -1513,6 +1547,7 @@ export async function solveMCQWithConsensus(problemContent, options = {}) {
   }
 
   const wrongOptions = getWrongMCQOptions(cacheKey);
+  const wrongCombinations = getWrongMCQCombinations(cacheKey);
   const optionCount = (problemContent.options || []).length;
   const isMulti = Boolean(problemContent.isMultiSelect);
 
@@ -1560,9 +1595,13 @@ export async function solveMCQWithConsensus(problemContent, options = {}) {
     return null;
   };
 
-  const wrongHint = wrongOptions.length
-    ? `\nThe judge already rejected these option indices - do NOT choose them: ${wrongOptions.join(', ')}.\n`
-    : '';
+  const wrongHint = isMulti
+    ? (wrongCombinations.length
+        ? `\nThe judge already rejected these exact multi-select combinations - do NOT return the exact same set again: ${wrongCombinations.map((c) => `[${c}]`).join('; ')}.\n`
+        : '')
+    : (wrongOptions.length
+        ? `\nThe judge already rejected these option indices - do NOT choose them: ${wrongOptions.join(', ')}.\n`
+        : '');
   const multiSelectInstruction = isMulti
     ? `\nIMPORTANT: This is a MULTI-SELECT question (checkboxes). Return "selectedIndices" as a JSON array of 0-based integers.\n`
     : '';

@@ -46,6 +46,13 @@ export async function slurpMCQContext(page) {
         });
     });
 
+    const isMultiSelect = await page.evaluate(() => {
+        const checkboxes = document.querySelectorAll('.cr-multiple-choice input[type="checkbox"]').length;
+        if (checkboxes > 0) return true;
+        const containerText = (document.querySelector('.cr-multiple-choice-container__heading, .cr-p-statement, .cr-multiple-choice-container')?.innerText || '').toLowerCase();
+        return /select all that apply|multiple (answers|correct|options)|choose all/i.test(containerText);
+    }).catch(() => false);
+
     // If body is empty or very short, the question is likely image-based.
     // Capture a screenshot of the problem statement area for Gemini Vision.
     let screenshotBase64 = null;
@@ -101,6 +108,7 @@ export async function slurpMCQContext(page) {
         title: title.replace(/\s*-\s*Problem.*$/i, '').trim(),
         body,
         options,
+        isMultiSelect,
         screenshotBase64,   // null if text-based question
         isImageBased: bodyIsEmpty && !!screenshotBase64
     };
@@ -145,16 +153,25 @@ function judgeMcqChange(before, now) {
 }
 
 /**
- * Inject and submit an MCQ answer.
+ * Inject and submit an MCQ answer (single index or array of indices for multi-select checkboxes).
  * Returned `verdict` is 'Correct', 'Incorrect' (a confirmed wrong answer), or a reason nothing was confirmed: in that last case
  * `unconfirmed` is true and the caller must NOT treat the option as wrong.
  * @param {import('playwright').Page} page
- * @param {number} bestOptionIndex - 0-based index of the correct option
+ * @param {number | number[]} answerOrIndices - 0-based index or array of 0-based indices
  * @param {{ verdictTimeoutMs?: number, timeScale?: number }} [opts]
  */
-export async function injectMCQAnswer(page, bestOptionIndex, opts = {}) {
+export async function injectMCQAnswer(page, answerOrIndices, opts = {}) {
     const T = (ms) => Math.round(ms * (opts.timeScale ?? 1));
     try {
+        const isMultiInput = Array.isArray(answerOrIndices);
+        const targetIndices = Array.from(
+            new Set((isMultiInput ? answerOrIndices : [answerOrIndices]).filter((n) => Number.isInteger(n) && n >= 0))
+        );
+        if (targetIndices.length === 0) {
+            return { status: 'fail', verdict: 'No valid option indices provided', unconfirmed: true };
+        }
+        const targetSet = new Set(targetIndices);
+
         // 1. Purge the floating SolveBot widget from DOM so it cannot intercept clicks
         await purgeBotWidgets(page);
 
@@ -164,33 +181,49 @@ export async function injectMCQAnswer(page, bestOptionIndex, opts = {}) {
             return { status: 'fail', verdict: 'No attempts left on this question', unconfirmed: true, exhausted: true };
         }
 
-        // 3. Select the option with a real click (React ignores some synthetic ones) and confirm it took, re-clicking only while it has not.
-        const option = page.locator('.cr-multiple-choice').nth(bestOptionIndex);
-        const selectOption = async () => {
+        // 3. Enforce selection with real clicks (React ignores some synthetic ones) across single or multi-select options.
+        const toggleOption = async (idx) => {
+            const option = page.locator('.cr-multiple-choice').nth(idx);
             await option.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
-            // The container is wider than its radio: click the label (or radio) itself, which is what a person's click lands on.
-            const target = option.locator('label, .cr-multiple-choice__radio').first();
+            const target = option.locator('label, .cr-multiple-choice__radio, input[type="checkbox"], input[type="radio"]').first();
             const clickTarget = (await target.count()) > 0 ? target : option;
             const real = await clickTarget.click({ timeout: 3000 }).then(() => true).catch(() => false);
             if (!real) {
-                await page.evaluate((idx) => {
-                    const choice = document.querySelectorAll('.cr-multiple-choice')[idx];
-                    (choice?.querySelector('label, .cr-multiple-choice__radio') || choice)?.click();
-                }, bestOptionIndex).catch(() => {});
+                await page.evaluate((i) => {
+                    const choice = document.querySelectorAll('.cr-multiple-choice')[i];
+                    (choice?.querySelector('label, .cr-multiple-choice__radio, input[type="checkbox"], input[type="radio"]') || choice)?.click();
+                }, idx).catch(() => {});
             }
         };
+
         const submitEnabled = () => page.waitForFunction((sel) => {
             const btn = document.querySelector(sel);
             return btn && !btn.classList.contains('disabled') && !btn.disabled;
         }, SUBMIT_SEL, { timeout: Math.max(1, T(3500)) }).then(() => true).catch(() => false);
 
+        const totalOptions = await page.locator('.cr-multiple-choice').count().catch(() => 0);
+
         let enabled = false;
         for (let retry = 0; retry < 4 && !enabled; retry++) {
-            if ((await optionSelected(page, bestOptionIndex)) !== true) await selectOption();
+            for (const idx of targetIndices) {
+                if ((await optionSelected(page, idx)) !== true) {
+                    await toggleOption(idx);
+                }
+            }
+            if (isMultiInput && totalOptions > 0) {
+                for (let i = 0; i < totalOptions; i++) {
+                    if (!targetSet.has(i) && (await optionSelected(page, i)) === true) {
+                        await toggleOption(i);
+                    }
+                }
+            }
             enabled = await submitEnabled();
         }
-        if ((await optionSelected(page, bestOptionIndex)) === false) {
-            return { status: 'fail', verdict: 'Option click did not register (nothing submitted)', unconfirmed: true };
+
+        for (const idx of targetIndices) {
+            if ((await optionSelected(page, idx)) === false) {
+                return { status: 'fail', verdict: 'Option click did not register (nothing submitted)', unconfirmed: true };
+            }
         }
 
         const before = await readMcqState(page);

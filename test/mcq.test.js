@@ -4,7 +4,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { launchBrowser } from './helpers/browser.js';
-import { injectMCQAnswer } from '../mcq_handler.js';
+import { injectMCQAnswer, slurpMCQContext } from '../mcq_handler.js';
 
 const FAST = { timeScale: 0.05, verdictTimeoutMs: 700 };
 const ATTEMPTED = '<span class="status-tag-2 status-tag-2--warning">Attempted</span>';
@@ -99,5 +99,45 @@ test('if the option click does not register, nothing is submitted', async () => 
   assert.match(res.verdict, /did not register/);
   assert.equal(res.unconfirmed, true);
   assert.equal(await submits(page), 0);
+  await page.close();
+});
+
+test('multi-select MCQ detects checkboxes, selects all target indices, unchecks stale option, and passes', async () => {
+  const multiHtml = `
+  <div class="cr-p-heading">Q2. Select all true statements <span id="tag">${UNSOLVED}</span></div>
+  <div class="cr-p-statement">Choose all that apply for transactions:</div>
+  <div class="cr-multiple-choice-container">
+    <div class="cr-multiple-choice-container__hint-chip" id="chip">2 Attempts left</div>
+    <div class="cr-multiple-choice"><label><input type="checkbox" value="0"> Atomicity</label></div>
+    <div class="cr-multiple-choice"><label><input type="checkbox" value="1" checked> Global mutable lock</label></div>
+    <div class="cr-multiple-choice"><label><input type="checkbox" value="2"> Durability</label></div>
+    <button class="cr-judge-action cr-judge-action--submit cr-multiple-choice-container__submit disabled" id="submit">Submit</button>
+  </div>
+  <script>
+    window.__submits = 0;
+    const submit = document.getElementById('submit');
+    const boxes = () => Array.from(document.querySelectorAll('input[type="checkbox"]'));
+    boxes().forEach((b) => b.addEventListener('change', () => {
+      submit.classList.toggle('disabled', !boxes().some((x) => x.checked));
+    }));
+    submit.addEventListener('click', (e) => {
+      if (!e.isTrusted) return;
+      window.__submits++;
+      const selected = boxes().map((x, idx) => (x.checked ? idx : -1)).filter((i) => i >= 0);
+      if (selected.join(',') === '0,2') {
+        document.getElementById('tag').innerHTML = '${SOLVED}';
+      } else {
+        document.getElementById('chip').textContent = '1 Attempts left';
+      }
+    });
+  </script>`;
+
+  const page = await mcqPage(multiHtml);
+  const ctx = await slurpMCQContext(page);
+  assert.equal(ctx.isMultiSelect, true);
+
+  const res = await injectMCQAnswer(page, [0, 2], FAST);
+  assert.equal(res.status, 'pass');
+  assert.equal(await submits(page), 1);
   await page.close();
 });

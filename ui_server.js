@@ -490,6 +490,7 @@ export function createUiServer(options = {}) {
       solveConcurrency: Number(envRef.SOLVE_CONCURRENCY) || 4,
       apiSpacingMs: Number(envRef.API_SPACING_MS) || 2200,
       targetSubjects: envRef.TARGET_SUBJECTS || '',
+      targetTerm: envRef.TARGET_TERM || '',
       bitsEmail: envRef.BITS_EMAIL || '',
       hasBitsPass: Boolean(envRef.BITS_PASS),
       scalerEmail: envRef.SCALER_EMAIL || '',

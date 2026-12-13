@@ -64,3 +64,11 @@ test('image-based MCQ bypasses Groq consensus and routes safely to vision model'
   assert.ok(res.failed);
   assert.equal(res.bestOptionIndex, null);
 });
+
+test('multi-select wrong combination tracking blocks exact repeat while keeping overlapping options eligible', () => {
+  const multiKey = solver.makeMCQCacheKey({ ...SAMPLE_MCQ, isMultiSelect: true, title: 'Multi-select cache test' });
+  solver.recordWrongMCQCombination(multiKey, [2, 0]);
+  const combos = solver.getWrongMCQCombinations(multiKey);
+  assert.deepEqual(combos, ['0,2']);
+  assert.deepEqual(solver.getWrongMCQOptions(multiKey), []);
+});

@@ -6,6 +6,7 @@ export function initScalerView({ store, api, onEnsureDockOpen, refreshStatus }) 
   const scopeRadios = document.getElementById('scalerScopeGroup');
   const langSelect = document.getElementById('scalerPreferredLang');
   const subjectInput = document.getElementById('scalerSubjectInput');
+  const termInput = document.getElementById('scalerTermInput');
   const classInput = document.getElementById('scalerClassInput');
   const maxSubInput = document.getElementById('scalerMaxSubmissions');
   const btnRun = document.getElementById('btnRunScaler');
@@ -104,6 +105,7 @@ export function initScalerView({ store, api, onEnsureDockOpen, refreshStatus }) 
         scalerScope: selectedScope,
         preferredLanguage: langSelect?.value || 'auto',
         scalerSubject: subjectInput?.value.trim() || '',
+        scalerTerm: termInput?.value.trim() || '',
         scalerClass: classInput?.value.trim() || '',
         maxSubmissions: Number(maxSubInput?.value) || 0
       });
@@ -186,6 +188,9 @@ export function initScalerView({ store, api, onEnsureDockOpen, refreshStatus }) 
       if (langSelect && document.activeElement !== langSelect && !langSelect.dataset.userEdited) {
         langSelect.value = state.settings.preferredLanguage || 'auto';
       }
+      if (termInput && document.activeElement !== termInput && !termInput.dataset.userEdited) {
+        termInput.value = state.settings.targetTerm || '';
+      }
     }
 
     const qCount = state.answers?.length || 0;
@@ -206,6 +211,9 @@ export function initScalerView({ store, api, onEnsureDockOpen, refreshStatus }) 
 
   langSelect?.addEventListener('change', () => {
     langSelect.dataset.userEdited = 'true';
+  });
+  termInput?.addEventListener('input', () => {
+    termInput.dataset.userEdited = 'true';
   });
 
   return { render };

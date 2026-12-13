@@ -27,6 +27,7 @@ export function initSettingsModal({ store, api, refreshSettings, refreshCacheSta
   const inputSolveConcurrency = document.getElementById('inputSolveConcurrency');
   const inputApiSpacing = document.getElementById('inputApiSpacing');
   const inputTargetSubjects = document.getElementById('inputTargetSubjects');
+  const inputTargetTerm = document.getElementById('inputTargetTerm');
   const cacheStatsReadout = document.getElementById('settingsCacheReadout');
   const btnPruneCache = document.getElementById('btnPruneCacheModal');
   const btnClearCache = document.getElementById('btnClearCacheModal');
@@ -72,6 +73,7 @@ export function initSettingsModal({ store, api, refreshSettings, refreshCacheSta
     if (inputSolveConcurrency) inputSolveConcurrency.value = s.solveConcurrency || 4;
     if (inputApiSpacing) inputApiSpacing.value = s.apiSpacingMs ?? 2200;
     if (inputTargetSubjects) inputTargetSubjects.value = s.targetSubjects || '';
+    if (inputTargetTerm) inputTargetTerm.value = s.targetTerm || '';
   }
 
   async function openModal() {
@@ -170,6 +172,7 @@ export function initSettingsModal({ store, api, refreshSettings, refreshCacheSta
         solveConcurrency: Number(inputSolveConcurrency?.value),
         apiSpacingMs: Number(inputApiSpacing?.value),
         targetSubjects: inputTargetSubjects?.value ?? '',
+        targetTerm: inputTargetTerm?.value ?? '',
         bitsEmail: inputBitsEmail?.value.trim() || undefined,
         bitsPassword: inputBitsPass?.value.trim() || undefined,
         scalerEmail: inputScalerEmail?.value.trim() || undefined,

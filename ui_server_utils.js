@@ -220,6 +220,9 @@ export function validateRunRequest(body = {}, options = {}) {
   const subjectCheck = checkSafeText('scalerSubject', body.scalerSubject);
   if (!subjectCheck.ok) return { valid: false, error: subjectCheck.error };
 
+  const termCheck = checkSafeText('scalerTerm', body.scalerTerm);
+  if (!termCheck.ok) return { valid: false, error: termCheck.error };
+
   let safeAnswersPath = '';
   if (body.answersPath !== undefined && body.answersPath !== null && String(body.answersPath).trim() !== '') {
     const rawAnswers = String(body.answersPath).trim();
@@ -248,6 +251,10 @@ export function validateRunRequest(body = {}, options = {}) {
     if (scalerScope !== 'all') args.push(`--${scalerScope}`);
     if (classCheck.value) args.push(`--class=${classCheck.value}`);
     if (subjectCheck.value) envOverrides.TARGET_SUBJECTS = subjectCheck.value;
+    if (termCheck.value) {
+      args.push(`--term=${termCheck.value}`);
+      envOverrides.TARGET_TERM = termCheck.value;
+    }
     if (preferredLanguage && preferredLanguage !== 'auto') {
       args.push(`--lang=${preferredLanguage}`);
       envOverrides.PREFERRED_LANGUAGE = preferredLanguage;
@@ -281,6 +288,7 @@ export function validateRunRequest(body = {}, options = {}) {
       preferredLanguage: preferredLanguage || 'auto',
       scalerClass: classCheck.value,
       scalerSubject: subjectCheck.value,
+      scalerTerm: termCheck.value,
       maxSubmissions: maxSubNum
     }
   };
@@ -355,6 +363,11 @@ export function validateSettingsPayload(body = {}) {
   if (typeof body.targetSubjects === 'string') {
     if (!noNewlines(body.targetSubjects)) return { valid: false, error: 'Invalid targetSubjects.' };
     updates.TARGET_SUBJECTS = body.targetSubjects.trim();
+  }
+
+  if (typeof body.targetTerm === 'string') {
+    if (!noNewlines(body.targetTerm)) return { valid: false, error: 'Invalid targetTerm.' };
+    updates.TARGET_TERM = body.targetTerm.trim();
   }
 
   if (body.bitsEmail !== undefined && body.bitsEmail !== '') {
