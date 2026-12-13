@@ -7,7 +7,7 @@
 [![Playwright](https://img.shields.io/badge/Playwright-CDP%20Automation-blue.svg)](https://playwright.dev/)
 [![Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-orange.svg)](./extension)
 [![AI Providers](https://img.shields.io/badge/Models-Gemini%20%7C%20Groq%20%7C%20Llama--3-purple.svg)](https://aistudio.google.com/)
-[![Tests](https://img.shields.io/badge/Tests-109%20Passing-brightgreen.svg)](./test)
+[![Tests](https://img.shields.io/badge/Tests-130%20Passing-brightgreen.svg)](./test)
 
 ---
 
@@ -39,7 +39,7 @@ SAAB is engineered as a **learning companion, study auditor, and benchmarking pl
 | Capability | Technical Implementation | Purpose |
 |---|---|---|
 | **BITS Pilani Coursera Quizzes** | Autonomous ReAct Loop, Universal AnswerStore (PDF/JSON/TXT/MD), Scramble-Proof Option Matcher, Pre-Submit Auditor | Automated study evaluation, grade synchronization, and knowledge verification |
-| **Mission Control Dashboard** | Native Express backend + SSE streaming (`http://localhost:3000`), Dark Glassmorphic UI, dynamic course cards | Unified local dashboard for curriculum tracking and diagnostic logs |
+| **Mission Control Operations Console (V2)** | Localhost Express (`127.0.0.1:3000`), IPC Child Bridge, SSE Sequence Replay, Vanilla ES Components & Dock | Unified console with resizable live monitor (Logs, Workers, Viewport, Execution Trace) and secret redaction |
 | **Monaco Coding Assistant** | Monaco Editor AST analysis, test-case extraction, multi-attempt compiler feedback reflection | Algorithm debugging, syntax verification, and test case diagnostics |
 | **Multi-Modal Concept Analysis** | Gemini Vision API for circuit diagrams, ER diagrams, and flowcharts; disk-backed SHA-256 caching | Visual question understanding and multi-modal benchmark evaluation |
 | **DevOps Container Diagnostics** | xterm.js terminal integration, Maxwell container sandbox execution, command safety guard | Linux & systems programming sandbox exercise verification |

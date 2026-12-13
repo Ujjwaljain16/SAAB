@@ -12,6 +12,8 @@ export function initSettingsModal({ store, api, refreshSettings, refreshCacheSta
   const inputGeminiKey = document.getElementById('inputGeminiKey');
   const btnToggleGeminiKey = document.getElementById('btnToggleGeminiKey');
   const selectGeminiModel = document.getElementById('selectGeminiModel');
+  const inputGeminiModels = document.getElementById('inputGeminiModels');
+  const btnApplyDefaultPool = document.getElementById('btnApplyDefaultPool');
   const inputGroqKey = document.getElementById('inputGroqKey');
   const selectPreferredLanguage = document.getElementById('selectPreferredLanguage');
   const btnTestGeminiKey = document.getElementById('btnTestGeminiKey');
@@ -54,7 +56,8 @@ export function initSettingsModal({ store, api, refreshSettings, refreshCacheSta
       inputGroqKey.value = '';
       inputGroqKey.placeholder = s.hasGroqKey ? `Saved (${s.groqKeyMasked}) — enter to overwrite` : 'Paste gsk_... key';
     }
-    if (selectGeminiModel) selectGeminiModel.value = s.geminiModel || 'gemini-2.5-flash';
+    if (selectGeminiModel) selectGeminiModel.value = s.geminiModel || 'gemini-3.5-flash-lite';
+    if (inputGeminiModels) inputGeminiModels.value = s.geminiModels || '';
     if (selectPreferredLanguage) selectPreferredLanguage.value = s.preferredLanguage || 'auto';
     if (inputScalerEmail) inputScalerEmail.value = s.scalerEmail || '';
     if (inputScalerPass) {
@@ -120,6 +123,15 @@ export function initSettingsModal({ store, api, refreshSettings, refreshCacheSta
     }
   });
 
+  btnApplyDefaultPool?.addEventListener('click', () => {
+    if (inputGeminiModels) {
+      inputGeminiModels.value = 'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash';
+    }
+    if (selectGeminiModel) {
+      selectGeminiModel.value = 'gemini-3.5-flash-lite';
+    }
+  });
+
   btnToggleGeminiKey?.addEventListener('click', () => {
     if (!inputGeminiKey) return;
     const isPassword = inputGeminiKey.type === 'password';
@@ -153,6 +165,7 @@ export function initSettingsModal({ store, api, refreshSettings, refreshCacheSta
         geminiApiKey: inputGeminiKey?.value.trim() || undefined,
         groqApiKey: inputGroqKey?.value.trim() || undefined,
         geminiModel: selectGeminiModel?.value,
+        geminiModels: inputGeminiModels?.value.trim(),
         preferredLanguage: selectPreferredLanguage?.value,
         solveConcurrency: Number(inputSolveConcurrency?.value),
         apiSpacingMs: Number(inputApiSpacing?.value),

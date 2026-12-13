@@ -412,6 +412,15 @@
           </div>
 
           <div class="field">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+              <label class="field__label" for="inputGeminiModels">Gemini Model Waterfall Pool (<code>GEMINI_MODELS</code>)</label>
+              <button type="button" class="btn btn--sm btn--ghost" id="btnApplyDefaultPool">Use High-Quota Pool (1,500+ RPD)</button>
+            </div>
+            <input type="text" class="input mono" id="inputGeminiModels" placeholder="gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash" />
+            <span class="field__hint">Comma-separated priority order. Higher-quota Flash-Lite models absorb bulk load before spilling over to 20 RPD models.</span>
+          </div>
+
+          <div class="field">
             <label class="field__label" for="inputGroqKey">Groq Fallback API Key</label>
             <input type="password" class="input" id="inputGroqKey" autocomplete="off" />
           </div>

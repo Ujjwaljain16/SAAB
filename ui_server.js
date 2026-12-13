@@ -476,12 +476,16 @@ export function createUiServer(options = {}) {
     const groqKey = envRef.GROQ_API_KEY || '';
     const groqKeyMasked = groqKey ? `${groqKey.slice(0, 6)}...${groqKey.slice(-4)}` : '';
 
+    const primaryModel = envRef.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+    const waterfall = envRef.GEMINI_MODELS || `${primaryModel},gemini-3.1-flash-lite,gemini-2.5-flash`;
+
     res.json({
       hasGeminiKey: Boolean(geminiKey),
       geminiKeyMasked: maskedKey,
       hasGroqKey: Boolean(groqKey),
       groqKeyMasked,
-      geminiModel: envRef.GEMINI_MODEL || 'gemini-2.5-flash',
+      geminiModel: primaryModel,
+      geminiModels: waterfall,
       preferredLanguage: envRef.PREFERRED_LANGUAGE || 'auto',
       solveConcurrency: Number(envRef.SOLVE_CONCURRENCY) || 4,
       apiSpacingMs: Number(envRef.API_SPACING_MS) || 2200,
@@ -552,12 +556,16 @@ export function createUiServer(options = {}) {
   app.post('/api/test-key', async (req, res) => {
     const apiKey = (req.body?.apiKey || envRef.GEMINI_API_KEYS || envRef.GEMINI_API_KEY || '').trim();
     const modelName = (req.body?.model || envRef.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+    const configuredPool = String(envRef.GEMINI_MODELS || '')
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
 
     if (!apiKey) {
       return res.status(400).json({ success: false, message: 'API key is required to test connectivity.' });
     }
 
-    const modelsToTry = Array.from(new Set([modelName, 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen'].filter(Boolean)));
+    const modelsToTry = Array.from(new Set([modelName, ...configuredPool, 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-3.8-flash'].filter(Boolean)));
     let lastError = null;
 
     try {

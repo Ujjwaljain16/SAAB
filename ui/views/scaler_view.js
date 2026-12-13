@@ -172,8 +172,12 @@ export function initScalerView({ store, api, onEnsureDockOpen, refreshStatus }) 
 
     if (state.settings) {
       const hasAi = state.settings.hasGeminiKey || state.settings.hasGroqKey;
+      const poolCount = String(state.settings.geminiModels || '').split(',').filter(Boolean).length;
+      const modelLabel = poolCount > 1
+        ? `${state.settings.geminiModel} (+${poolCount - 1} fallback)`
+        : state.settings.geminiModel;
       badgeGemini.className = `badge ${hasAi ? 'badge--ok' : 'badge--err'}`;
-      badgeGemini.innerHTML = `<span class="badge__dot"></span>${hasAi ? `${state.settings.geminiModel} Ready` : 'No AI Key Configured'}`;
+      badgeGemini.innerHTML = `<span class="badge__dot"></span>${hasAi ? `${modelLabel} Ready` : 'No AI Key Configured'}`;
 
       const hasScaler = Boolean(state.settings.scalerEmail);
       badgeProfile.className = `badge ${hasScaler ? 'badge--ok' : 'badge--warn'}`;

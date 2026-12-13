@@ -222,9 +222,14 @@ test('SAAB V2 Operations Console: Shell, Views, Keyboard A11y, Dock Resize, and 
   assert.ok(filteredText.includes('Spark Shuffle'));
   assert.ok(!filteredText.includes('Window Functions'));
 
-  // 6. Settings 3-Tab Modal, Live Cache Readout & Save Persistence
+  // 6. Settings 3-Tab Modal, Model Waterfall Preset, Live Cache Readout & Save Persistence
   await page.click('#btnOpenSettings');
   await page.locator('#settingsModal').waitFor({ state: 'visible' });
+  await page.click('#btnApplyDefaultPool');
+  assert.equal(
+    await page.inputValue('#inputGeminiModels'),
+    'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash'
+  );
   await page.click('[data-settings-tab="engine"]');
   const readout = await page.locator('#settingsCacheReadout').innerText();
   assert.ok(readout.includes('1 entries'), `Expected 1 cached entry in readout, got: ${readout}`);
@@ -232,7 +237,9 @@ test('SAAB V2 Operations Console: Shell, Views, Keyboard A11y, Dock Resize, and 
   await page.fill('#inputSolveConcurrency', '2');
   await page.click('#btnSaveSettings');
   await page.waitForFunction(() => document.getElementById('settingsSaveFeedback')?.textContent?.includes('successfully'));
-  assert.match(fs.readFileSync(path.join(tempRoot, '.env'), 'utf8'), /SOLVE_CONCURRENCY=2/);
+  const savedEnvText = fs.readFileSync(path.join(tempRoot, '.env'), 'utf8');
+  assert.match(savedEnvText, /SOLVE_CONCURRENCY=2/);
+  assert.match(savedEnvText, /GEMINI_MODELS=gemini-3\.5-flash-lite,gemini-3\.1-flash-lite,gemini-2\.5-flash/);
   await page.click('#btnCloseSettings');
 
   // 7. Study Notes Search + EmptyState Recovery

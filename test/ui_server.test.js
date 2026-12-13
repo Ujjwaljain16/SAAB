@@ -146,22 +146,33 @@ test('ui_server binds on 127.0.0.1, enforces Origin checks, masks credentials, a
   assert.ok(!settingsRes.raw.includes('AIzaTestSecret1234567890ABCDEF'));
   assert.ok(!settingsRes.raw.includes('topsecret123'));
 
-  // Settings bounds validation
+  // Settings bounds & model pool validation
   const badBounds = await requestJson(baseUrl, '/api/settings', {
     method: 'POST',
     body: { solveConcurrency: 99 }
   });
   assert.equal(badBounds.status, 400);
 
+  const badModels = await requestJson(baseUrl, '/api/settings', {
+    method: 'POST',
+    body: { geminiModels: 'invalid model with spaces' }
+  });
+  assert.equal(badModels.status, 400);
+
   // Valid settings write atomically to .env
   const goodSave = await requestJson(baseUrl, '/api/settings', {
     method: 'POST',
-    body: { solveConcurrency: 3, preferredLanguage: 'python' }
+    body: {
+      solveConcurrency: 3,
+      preferredLanguage: 'python',
+      geminiModels: 'gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-2.5-flash'
+    }
   });
   assert.equal(goodSave.status, 200);
   const envOnDisk = fs.readFileSync(path.join(tempDir, '.env'), 'utf8');
   assert.match(envOnDisk, /SOLVE_CONCURRENCY=3/);
   assert.match(envOnDisk, /PREFERRED_LANGUAGE=python/);
+  assert.match(envOnDisk, /GEMINI_MODELS=gemini-3\.5-flash-lite,gemini-3\.1-flash-lite,gemini-2\.5-flash/);
 });
 
 test('ui_server manages authoritative run lifecycle, shell:false spawn, duplicate start 409, IPC telemetry, and stop transition', async (t) => {

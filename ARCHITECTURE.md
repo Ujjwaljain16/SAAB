@@ -77,9 +77,13 @@ SAAB/
 ├── run_state.js                # Checkpoint manager with idempotent completion tracking
 ├── page_utils.js               # Resilient DOM interactions, element waiters & screenshotting
 ├── paths.js                    # Cross-platform deterministic path resolver
+├── concurrency_utils.js        # Coalesced session re-auth lock & per-problem deadline guard
+├── ui_server.js                # Localhost (127.0.0.1) Operations Console HTTP + SSE replay server
+├── ui_server_utils.js          # Secret redaction, Origin checks, worker & lifecycle validation
+├── ui/                         # V2 Operations Console (vanilla ES components, state, views, CSS)
 ├── scripts/
 │   └── prune_cache.js          # Cache maintenance, TTL expiration & corrupted entry pruning
-├── test/                       # Comprehensive TAP unit, integration, and E2E test suites
+├── test/                       # Unit, server security, Playwright E2E & UI integration test suites
 └── runs/                       # Run correlation envelopes indexed by runId
 ```
 

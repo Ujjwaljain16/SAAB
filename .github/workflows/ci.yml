@@ -31,7 +31,7 @@ jobs:
     - name: ESLint Code Quality Gate
       run: npm run lint
 
-    - name: Core Unit & Integration Tests (112 tests)
+    - name: Core Unit, UI & Integration Tests
       run: npm test
 
     - name: BITS Pilani Coursera DOM Tests (13 suites)

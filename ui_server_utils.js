@@ -314,6 +314,20 @@ export function validateSettingsPayload(body = {}) {
     updates.GEMINI_MODEL = model;
   }
 
+  if (body.geminiModels !== undefined) {
+    const rawList = String(body.geminiModels).trim();
+    if (rawList === '') {
+      updates.GEMINI_MODELS = '';
+    } else {
+      const parsed = rawList.split(',').map((m) => m.trim()).filter(Boolean);
+      const invalid = parsed.find((m) => !VALID_MODELS.has(m) && !/^[a-zA-Z0-9._-]{3,64}$/.test(m));
+      if (invalid || parsed.length === 0) {
+        return { valid: false, error: `Invalid model in geminiModels: "${invalid || rawList}".` };
+      }
+      updates.GEMINI_MODELS = parsed.join(',');
+    }
+  }
+
   if (body.preferredLanguage !== undefined && body.preferredLanguage !== '') {
     const lang = String(body.preferredLanguage).trim().toLowerCase();
     if (!VALID_LANGUAGES.has(lang)) {
