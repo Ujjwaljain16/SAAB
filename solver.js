@@ -802,11 +802,8 @@ export function getWrongMCQCombinations(cacheKey) {
   return Array.isArray(entry?.combinations) ? entry.combinations : [];
 }
 
-export function recordWrongMCQOption(cacheKey, optionIndex) {
-  if (!cacheKey || !Number.isInteger(optionIndex)) return;
+function persistWrongMCQEntry(cacheKey, { indices, combinations }) {
   const key = `wrong_${cacheKey}`;
-  const indices = Array.from(new Set([...getWrongMCQOptions(cacheKey), optionIndex]));
-  const combinations = getWrongMCQCombinations(cacheKey);
   const entry = { indices, combinations, updatedAt: new Date().toISOString() };
   CACHE_MEMORY.set(key, entry);
   try {
@@ -817,21 +814,18 @@ export function recordWrongMCQOption(cacheKey, optionIndex) {
   }
 }
 
+export function recordWrongMCQOption(cacheKey, optionIndex) {
+  if (!cacheKey || !Number.isInteger(optionIndex)) return;
+  const indices = Array.from(new Set([...getWrongMCQOptions(cacheKey), optionIndex]));
+  persistWrongMCQEntry(cacheKey, { indices, combinations: getWrongMCQCombinations(cacheKey) });
+}
+
 export function recordWrongMCQCombination(cacheKey, selectedIndices) {
   if (!cacheKey || !Array.isArray(selectedIndices)) return;
   const normalized = Array.from(new Set(selectedIndices.filter((n) => Number.isInteger(n) && n >= 0))).sort((a, b) => a - b);
   if (normalized.length === 0) return;
-  const key = `wrong_${cacheKey}`;
-  const indices = getWrongMCQOptions(cacheKey);
   const combinations = Array.from(new Set([...getWrongMCQCombinations(cacheKey), normalized.join(',')]));
-  const entry = { indices, combinations, updatedAt: new Date().toISOString() };
-  CACHE_MEMORY.set(key, entry);
-  try {
-    ensureCacheDir();
-    writeJsonAtomic(path.join(CACHE_DIR, `${key}.json`), entry);
-  } catch {
-    // best-effort
-  }
+  persistWrongMCQEntry(cacheKey, { indices: getWrongMCQOptions(cacheKey), combinations });
 }
 
 // Independent pacing lane per provider (and per Gemini key), so N keys really give N x throughput

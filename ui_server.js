@@ -381,41 +381,38 @@ export function createUiServer(options = {}) {
     }
   });
 
-  // 1.2 Interactive Google SSO Authenticator for Coursera / BITS Pilani
-  app.post('/api/auth/bits', async (req, res) => {
+  const launchInteractiveAuth = ({ tag, loadAuth, successMsg, responseMsg }) => async (req, res) => {
     try {
-      recordLog('stdout', '[BITS Auth] Opening visible Chrome browser for Coursera / BITS Google login...\n');
-      const { loginBits } = await import('./bits_auth.js');
-      loginBits()
+      recordLog('stdout', `[${tag}] Opening visible Chrome browser...\n`);
+      const loginFn = await loadAuth();
+      loginFn()
         .then(() => {
-          recordLog('stdout', '[BITS Auth] ✓ Coursera login completed and session saved!\n');
+          recordLog('stdout', `[${tag}] ${successMsg}\n`);
         })
         .catch((err) => {
-          recordLog('stderr', `[BITS Auth] Login error: ${redactSecrets(err.message, envRef)}\n`);
+          recordLog('stderr', `[${tag}] Login error: ${redactSecrets(err.message, envRef)}\n`);
         });
-      res.json({ success: true, message: 'Chrome window opened for Coursera login. Please sign in and close when finished.' });
+      res.json({ success: true, message: responseMsg });
     } catch (err) {
       res.status(500).json({ error: redactSecrets(err.message, envRef) });
     }
-  });
+  };
+
+  // 1.2 Interactive Google SSO Authenticator for Coursera / BITS Pilani
+  app.post('/api/auth/bits', launchInteractiveAuth({
+    tag: 'BITS Auth',
+    loadAuth: async () => (await import('./bits_auth.js')).loginBits,
+    successMsg: '✓ Coursera login completed and session saved!',
+    responseMsg: 'Chrome window opened for Coursera login. Please sign in and close when finished.'
+  }));
 
   // 1.3 Interactive Authenticator for Scaler
-  app.post('/api/auth/scaler', async (req, res) => {
-    try {
-      recordLog('stdout', '[Scaler Auth] Opening visible Chrome browser for Scaler login...\n');
-      const { login } = await import('./auth.js');
-      login()
-        .then(() => {
-          recordLog('stdout', '[Scaler Auth] ✓ Scaler login completed and session saved!\n');
-        })
-        .catch((err) => {
-          recordLog('stderr', `[Scaler Auth] Login error: ${redactSecrets(err.message, envRef)}\n`);
-        });
-      res.json({ success: true, message: 'Chrome window opened for Scaler login. Please sign in and close when finished.' });
-    } catch (err) {
-      res.status(500).json({ error: redactSecrets(err.message, envRef) });
-    }
-  });
+  app.post('/api/auth/scaler', launchInteractiveAuth({
+    tag: 'Scaler Auth',
+    loadAuth: async () => (await import('./auth.js')).login,
+    successMsg: '✓ Scaler login completed and session saved!',
+    responseMsg: 'Chrome window opened for Scaler login. Please sign in and close when finished.'
+  }));
 
   // 2. Get detailed parsed questions from the AnswerStore
   app.get('/api/answers', async (req, res) => {
@@ -523,35 +520,34 @@ export function createUiServer(options = {}) {
   });
 
   // 5.2 Clear / Prune solver cache from UI
-  app.post('/api/cache/clear', async (req, res) => {
+  const handleCacheMaintenance = ({ all, formatMessage, failVerb }) => async (req, res) => {
     try {
       const { pruneCache } = await import('./scripts/prune_cache.js');
-      const summary = pruneCache({ all: true, dir: cacheDir });
+      const summary = pruneCache({ all, dir: cacheDir });
       res.json({
         success: true,
         summary,
         stats: getCacheStats(cacheDir),
-        message: `Cleared ${summary?.pruned ?? 0} cached solution(s) (${Math.round((summary?.bytesFreed ?? 0) / 1024)} KB freed).`
+        message: formatMessage(summary)
       });
     } catch (err) {
-      res.status(500).json({ error: `Failed to clear cache: ${redactSecrets(err.message, envRef)}` });
+      res.status(500).json({ error: `Failed to ${failVerb} cache: ${redactSecrets(err.message, envRef)}` });
     }
-  });
+  };
 
-  app.post('/api/cache/prune', async (req, res) => {
-    try {
-      const { pruneCache } = await import('./scripts/prune_cache.js');
-      const summary = pruneCache({ all: false, dir: cacheDir });
-      res.json({
-        success: true,
-        summary,
-        stats: getCacheStats(cacheDir),
-        message: `Pruned ${summary?.pruned ?? 0} expired/corrupt entries out of ${summary?.scanned ?? 0} scanned.`
-      });
-    } catch (err) {
-      res.status(500).json({ error: `Failed to prune cache: ${redactSecrets(err.message, envRef)}` });
-    }
-  });
+  app.post('/api/cache/clear', handleCacheMaintenance({
+    all: true,
+    failVerb: 'clear',
+    formatMessage: (summary) =>
+      `Cleared ${summary?.pruned ?? 0} cached solution(s) (${Math.round((summary?.bytesFreed ?? 0) / 1024)} KB freed).`
+  }));
+
+  app.post('/api/cache/prune', handleCacheMaintenance({
+    all: false,
+    failVerb: 'prune',
+    formatMessage: (summary) =>
+      `Pruned ${summary?.pruned ?? 0} expired/corrupt entries out of ${summary?.scanned ?? 0} scanned.`
+  }));
 
   // 6. Test Gemini API Key connectivity
   app.post('/api/test-key', async (req, res) => {

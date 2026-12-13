@@ -14,7 +14,7 @@ import { executeLabTask } from './lab_handler.js';
 import { SEL } from './config.js';
 import { snapshotPage } from './page_utils.js';
 import { dataPath, envNumber } from './paths.js';
-import { createCoalescedRunner, runWithDeadline } from './concurrency_utils.js';
+import { createCoalescedRunner, runWithDeadline, emitRunnerEvent, createWorkerReporter } from './concurrency_utils.js';
 import { makeRunState, markClassComplete, markProblemComplete } from './run_state.js';
 import {
   previewCode, classifyFailureFeedback, resolveTargetLanguage, resolveActualProblemLanguage, selectProblemLanguage,
@@ -48,14 +48,6 @@ process.on('SIGINT', () => handleStopSignal('SIGINT', 'Manually interrupted (SIG
 process.on('SIGTERM', () => handleStopSignal('SIGTERM', 'Terminated (SIGTERM)'));
 
 const DELAY = (ms) => new Promise(r => setTimeout(r, ms));
-
-function emitRunnerEvent(type, payload) {
-  if (typeof process.send === 'function') {
-    try {
-      process.send({ type, timestamp: Date.now(), payload });
-    } catch {}
-  }
-}
 
 // Refuse unknown CLI arguments: a typo like `npm run start :mcq` used to be ignored and silently ran EVERYTHING in live-submit mode.
 const KNOWN_FLAGS = ['--log-time', '--dry-run', '--submit', '--skip-labs', '--only-mcq', '--only-labs', '--bits', '--recheck', '--force', '--refresh-curriculum', '--live', '--clear-cache'];
@@ -386,20 +378,7 @@ async function run() {
     const lockedClasses = new Set();
     const permanentlySkippedUrls = new Set();
     const retryEligibleClasses = new Set();
-    const workerSeqMap = new Map();
-
-    function reportWorker(workerId, state, extra = {}) {
-      const key = String(workerId);
-      const nextSeq = (workerSeqMap.get(key) || 0) + 1;
-      workerSeqMap.set(key, nextSeq);
-      emitRunnerEvent('worker_update', {
-        runId: metrics.runId,
-        workerId,
-        state,
-        seq: nextSeq,
-        ...extra
-      });
-    }
+    const reportWorker = createWorkerReporter(metrics.runId);
 
     async function processClass({ classUrl, pending, subject }, passNum = 1) {
       if (globalHaltRun || lockedClasses.has(classUrl)) return;
@@ -522,6 +501,13 @@ async function run() {
       let scopeOrExhaustedSkipped = false;
       let transientFailureOccurred = false;
       let classIsLocked = false;
+      const recordPermanentSkip = (title, canonicalUrl) => {
+        skippedInPass.add(canonicalUrl);
+        permanentlySkippedUrls.add(canonicalUrl);
+        scopeOrExhaustedSkipped = true;
+        metrics.problemsSkipped += 1;
+        log.push({ title, result: 'skipped' });
+      };
       // Labs / IDE problems need the single shared container slot and take 30-40s each. A worker that finds the slot busy defers
       // the problem instead of sitting idle, keeps doing other problems, and comes back to it when the slot is free.
       const deferredLabs = [];
@@ -668,21 +654,13 @@ async function run() {
 
           if (ONLY_MCQ && type !== 'mcq') {
             console.log(`  [Worker ${workerId}] ⏭️ Skipping non-MCQ problem (--only-mcq active): ${problem.title}`);
-            skippedInPass.add(canonicalSolveUrl);
-            permanentlySkippedUrls.add(canonicalSolveUrl);
-            scopeOrExhaustedSkipped = true;
-            metrics.problemsSkipped += 1;
-            log.push({ title: problem.title, result: 'skipped' });
+            recordPermanentSkip(problem.title, canonicalSolveUrl);
             return;
           }
 
           if (ONLY_LABS && type !== 'lab' && type !== 'vscode') {
             console.log(`  [Worker ${workerId}] ⏭️ Skipping non-lab problem (--only-labs active): ${problem.title}`);
-            skippedInPass.add(canonicalSolveUrl);
-            permanentlySkippedUrls.add(canonicalSolveUrl);
-            scopeOrExhaustedSkipped = true;
-            metrics.problemsSkipped += 1;
-            log.push({ title: problem.title, result: 'skipped' });
+            recordPermanentSkip(problem.title, canonicalSolveUrl);
             return;
           }
 
@@ -691,11 +669,7 @@ async function run() {
           if (type === 'lab') {
             if (SKIP_LABS || ONLY_MCQ) {
               console.log(`  [Worker ${workerId}] ⏭️ Skipping terminal lab (${SKIP_LABS ? '--skip-labs' : '--only-mcq'} active): ${problem.title}`);
-              skippedInPass.add(canonicalSolveUrl);
-              permanentlySkippedUrls.add(canonicalSolveUrl);
-              scopeOrExhaustedSkipped = true;
-              metrics.problemsSkipped += 1;
-              log.push({ title: problem.title, result: 'skipped' });
+              recordPermanentSkip(problem.title, canonicalSolveUrl);
               return;
             }
 
@@ -762,11 +736,7 @@ async function run() {
           if (type === 'vscode') {
             if (SKIP_LABS || ONLY_MCQ) {
               console.log(`  [Worker ${workerId}] ⏭️ Skipping VS Code IDE problem (${SKIP_LABS ? '--skip-labs' : '--only-mcq'} active): ${problem.title}`);
-              skippedInPass.add(canonicalSolveUrl);
-              permanentlySkippedUrls.add(canonicalSolveUrl);
-              scopeOrExhaustedSkipped = true;
-              metrics.problemsSkipped += 1;
-              log.push({ title: problem.title, result: 'skipped' });
+              recordPermanentSkip(problem.title, canonicalSolveUrl);
               return;
             }
 
@@ -875,11 +845,7 @@ async function run() {
           if (type === 'mcq') {
             if (ONLY_LABS) {
               console.log(`  [Worker ${workerId}] ⏭️ Skipping MCQ (--only-labs active): ${problem.title}`);
-              skippedInPass.add(canonicalSolveUrl);
-              permanentlySkippedUrls.add(canonicalSolveUrl);
-              scopeOrExhaustedSkipped = true;
-              metrics.problemsSkipped += 1;
-              log.push({ title: problem.title, result: 'skipped' });
+              recordPermanentSkip(problem.title, canonicalSolveUrl);
               return;
             }
             // Up to MAX_MCQ_TRIES tries per question (default 3). Each wrong answer is remembered and excluded from the next try; after
@@ -905,21 +871,13 @@ async function run() {
               const triedWrong = isMulti ? getWrongMCQCombinations(mcqCacheKey) : getWrongMCQOptions(mcqCacheKey);
               if (triedWrong.length >= MAX_MCQ_TRIES) {
                 console.log(`  [Worker ${workerId}] Already tried ${triedWrong.length} wrong answers (limit ${MAX_MCQ_TRIES}); leaving it: ${problem.title}`);
-                skippedInPass.add(canonicalSolveUrl);
-                permanentlySkippedUrls.add(canonicalSolveUrl);
-                scopeOrExhaustedSkipped = true;
-                metrics.problemsSkipped += 1;
-                log.push({ title: problem.title, result: 'skipped' });
+                recordPermanentSkip(problem.title, canonicalSolveUrl);
                 break;
               }
 
               if (problemContent.attemptsLeft === 0) {
                 console.log(`  [Worker ${workerId}] No attempts left on this question; nothing to do (no AI call made): ${problem.title}`);
-                skippedInPass.add(canonicalSolveUrl);
-                permanentlySkippedUrls.add(canonicalSolveUrl);
-                scopeOrExhaustedSkipped = true;
-                metrics.problemsSkipped += 1;
-                log.push({ title: problem.title, result: 'skipped' });
+                recordPermanentSkip(problem.title, canonicalSolveUrl);
                 break;
               }
 
@@ -1006,11 +964,7 @@ async function run() {
               console.log(`  [Worker ${workerId}] ✗ MCQ ${mcqInjectResult.verdict} (try ${mcqTry}/${MAX_MCQ_TRIES}): ${problem.title}`);
 
               if (mcqInjectResult.exhausted) {
-                skippedInPass.add(canonicalSolveUrl);
-                permanentlySkippedUrls.add(canonicalSolveUrl);
-                scopeOrExhaustedSkipped = true;
-                metrics.problemsSkipped += 1;
-                log.push({ title: problem.title, result: 'skipped' });
+                recordPermanentSkip(problem.title, canonicalSolveUrl);
                 mcqFinished = true;
                 break;
               }

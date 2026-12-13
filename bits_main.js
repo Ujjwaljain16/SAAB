@@ -9,14 +9,7 @@ import { discoverDegreeDashboard, crawlCourseOutline, ensureCourseraLoggedIn } f
 import { processCourseraAssessment } from './bits_handler.js';
 import { solverStats, getProviderTelemetry } from './solver.js';
 import { answerStore } from './answer_indexer.js';
-
-function emitRunnerEvent(type, payload) {
-  if (typeof process.send === 'function') {
-    try {
-      process.send({ type, timestamp: Date.now(), payload });
-    } catch {}
-  }
-}
+import { emitRunnerEvent, createWorkerReporter } from './concurrency_utils.js';
 
 let globalHaltRun = false;
 let globalHaltReason = '';
@@ -140,17 +133,8 @@ export async function runBits(options = {}) {
     failed: 0
   };
   let telemetryTimer = null;
-  let bitsWorkerSeq = 0;
-  const reportBitsWorker = (state, extra = {}) => {
-    bitsWorkerSeq += 1;
-    emitRunnerEvent('worker_update', {
-      runId: metrics.runId,
-      workerId: 'bits-0',
-      state,
-      seq: bitsWorkerSeq,
-      ...extra
-    });
-  };
+  const reportWorkerEvent = createWorkerReporter(metrics.runId);
+  const reportBitsWorker = (state, extra = {}) => reportWorkerEvent('bits-0', state, extra);
   const emitBitsProgress = (phase = 'running', totalItems = 0) => {
     emitRunnerEvent('run_progress', {
       runId: metrics.runId,

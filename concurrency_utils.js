@@ -68,3 +68,36 @@ export async function runWithDeadline(workFn, { timeoutMs, label = 'task', onTim
     if (timer) clearTimeout(timer);
   }
 }
+
+/**
+ * Emits a structured IPC telemetry/progress event to the parent UI server when
+ * running as a forked child process.
+ */
+export function emitRunnerEvent(type, payload) {
+  if (typeof process.send === 'function') {
+    try {
+      process.send({ type, timestamp: Date.now(), payload });
+    } catch {
+      // Best-effort IPC: never fail runner execution if parent channel closed
+    }
+  }
+}
+
+/**
+ * Creates a per-run worker status reporter with monotonic per-worker sequence numbers.
+ */
+export function createWorkerReporter(runId) {
+  const seqMap = new Map();
+  return function reportWorker(workerId, state, extra = {}) {
+    const key = String(workerId);
+    const seq = (seqMap.get(key) || 0) + 1;
+    seqMap.set(key, seq);
+    emitRunnerEvent('worker_update', {
+      runId,
+      workerId,
+      state,
+      seq,
+      ...extra
+    });
+  };
+}
