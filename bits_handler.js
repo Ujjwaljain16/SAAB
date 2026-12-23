@@ -636,11 +636,15 @@ export async function processCourseraAssessment(page, assignmentUrl, options = {
 
           if (input && input.checked !== shouldBeChecked) {
             input.click();
-            input.checked = shouldBeChecked;
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            const label = input.closest('label') || input.parentElement;
-            if (label) label.click();
+            if (input.checked !== shouldBeChecked) {
+              const label = input.closest('label') || input.parentElement;
+              if (label) label.click();
+            }
+            if (input.checked !== shouldBeChecked) {
+              input.checked = shouldBeChecked;
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
           }
         }, { inputId: opt.inputId, name: opt.name, value: opt.value, shouldBeChecked });
 
